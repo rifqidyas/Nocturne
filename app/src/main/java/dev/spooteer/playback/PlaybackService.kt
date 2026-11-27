@@ -1,0 +1,248 @@
+package dev.spooteer.playback
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlaybackException
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import dev.spooteer.AppContainer
+import dev.spooteer.MainActivity
+import dev.spooteer.R
+import dev.spooteer.container
+import dev.spooteer.data.model.Track
+import dev.spooteer.data.youtube.NotOnYouTubeMusic
+import dev.spooteer.playback.QueueItems.asVideo
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/** Background playback with media notification, lock screen and headset controls. */
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private var session: MediaSession? = null
+    private lateinit var c: AppContainer
+    private val recovery = PlaybackRecovery()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    override fun onCreate() {
+        super.onCreate()
+        c = container
+        val player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(SpooteerMediaSourceFactory(c.playerDataSourceFactory))
+            // Start playing after 1 s of audio instead of 2.5 s: songs begin sooner.
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(15_000, 40_000, 1_000, 2_000)
+                    .build(),
+            )
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                /* handleAudioFocus = */ true,
+            )
+            .setHandleAudioBecomingNoisy(true) // pause when headphones are unplugged
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+        player.addListener(listener(player))
+        player.addListener(AutoQueue(c, player, scope, ::playable))
+
+        val openApp = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        session = MediaSession.Builder(this, player)
+            .setSessionActivity(openApp)
+            .setCallback(Callback())
+            .build()
+        setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().apply {
+            setSmallIcon(R.drawable.ic_wave_mark)
+        })
+    }
+
+    /** Track item -> playable item (resolvable URI + cache key). Same rules for UI and Autoplay. */
+    private fun playable(item: MediaItem): MediaItem {
+        val id = item.mediaId
+        // Downloaded: play exactly the downloaded audio (its key), also offline.
+        val downloadedKey = c.downloads.keyFor(id)
+        val hq = downloadedKey != null || c.store.state.value.settings.highQuality
+        // Spotify songs: the confirmed YouTube video goes into both the URI and the cache key,
+        // so audio cached for an old (wrong) match can never play for this song again.
+        val videoId = when {
+            downloadedKey != null -> AppContainer.videoOfKey(downloadedKey)
+            id.startsWith(Track.YT) -> null
+            else -> c.store.verifiedMatch(id)
+        }
+        return item.buildUpon()
+            .setUri(StreamResolver.uriFor(id, hq, item.asVideo, videoId))
+            .setCustomCacheKey(downloadedKey ?: AppContainer.cacheKey(id, hq, videoId))
+            .build()
+    }
+
+    private fun listener(player: ExoPlayer) = object : Player.Listener {
+        override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+            item?.mediaId?.let { id ->
+                c.findTrack(id)?.let { t ->
+                    c.store.addRecent(t)
+                    c.store.addHistory(t) // "Riwayat pemutaran", kept 2 days
+                }
+            }
+            prefetchNext(player)
+        }
+
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            if (reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) prefetchNext(player)
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) { recovery.onPlaying(); stopWaiting() }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            // Paused by the user (or the car / headset) while waiting for signal: don't resume on our own.
+            if (!playWhenReady) { recovery.cancelWait(); stopWaiting() }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            if (player.mediaItemCount == 0) return
+            // The song that failed: usually the current one, but it can be the next one being preloaded.
+            val index = failedIndex(player, error)
+            val item = player.getMediaItemAt(index)
+            val network = PlaybackRecovery.isNetworkProblem(error.errorCode, error.cause, PlaybackRecovery.isOnline(this@PlaybackService))
+            val next = player.currentTimeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
+            c.resolver.invalidate(item.mediaId) // the stream URL may have expired either way
+            val notOnYouTube = generateSequence(error.cause) { it.cause }.take(12).any { it is NotOnYouTubeMusic }
+            when (recovery.onError(item.mediaId, network, hasNext = next != C.INDEX_UNSET, notOnYouTube = notOnYouTube)) {
+                PlaybackRecovery.Action.RETRY -> {
+                    if (index != player.currentMediaItemIndex) player.seekTo(index, 0)
+                    player.prepare()
+                }
+                PlaybackRecovery.Action.WAIT_FOR_NETWORK -> {
+                    if (index != player.currentMediaItemIndex) player.seekTo(index, 0)
+                    waitForNetwork(player)
+                }
+                PlaybackRecovery.Action.SKIP -> {
+                    // Broken video: look again next time. "Not on YouTube Music" stays marked (no wrong song).
+                    if (!notOnYouTube) c.store.forgetMatch(item.mediaId)
+                    player.seekTo(next, 0)
+                    player.prepare()
+                }
+                PlaybackRecovery.Action.STOP -> player.pause() // keeps the error visible; no racing through the list
+            }
+        }
+    }
+
+    private fun failedIndex(player: ExoPlayer, error: PlaybackException): Int {
+        val uid = (error as? ExoPlaybackException)?.mediaPeriodId?.periodUid ?: return player.currentMediaItemIndex
+        val timeline = player.currentTimeline
+        val period = timeline.getIndexOfPeriod(uid)
+        return if (period == C.INDEX_UNSET) player.currentMediaItemIndex
+        else timeline.getPeriod(period, Timeline.Period()).windowIndex
+    }
+
+    // ---- Waiting for signal (driving, tunnels) ----------------------------------------
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var waitJob: Job? = null
+
+    /**
+     * Keep the song and its position; resume as soon as the internet is back
+     * (network callback), and also try every 10 s in case the network looked
+     * fine but YouTube wasn't reachable. Gives up after 15 minutes (stays paused).
+     */
+    private fun waitForNetwork(player: ExoPlayer) {
+        if (waitJob?.isActive == true) return
+        val cm = getSystemService(ConnectivityManager::class.java)
+        if (networkCallback == null && cm != null) {
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) scope.launch { resumeIfWaiting(player) }
+                }
+            }
+            runCatching { cm.registerDefaultNetworkCallback(cb) }.onSuccess { networkCallback = cb }
+        }
+        waitJob = scope.launch {
+            val until = System.currentTimeMillis() + 15 * 60_000L
+            while (System.currentTimeMillis() < until) {
+                delay(10_000)
+                resumeIfWaiting(player)
+            }
+            stopWaiting()
+        }
+    }
+
+    /** Called on the main thread (scope uses Dispatchers.Main). */
+    private fun resumeIfWaiting(player: ExoPlayer) {
+        if (!recovery.waitingForNetwork || !player.playWhenReady) return
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+    }
+
+    private fun stopWaiting() {
+        waitJob?.cancel()
+        waitJob = null
+        networkCallback?.let { cb -> runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } }
+        networkCallback = null
+    }
+
+    /**
+     * Finding a song's YouTube stream takes 1-3 s. Do it for the next 2 songs
+     * while the current one plays, so "next" starts almost instantly.
+     */
+    private fun prefetchNext(player: ExoPlayer) {
+        val hq = c.store.state.value.settings.highQuality
+        // The songs that really play next (also with shuffle on). Lite mode: only the next one,
+        // so stream lookups compete less with the UI on slower phones.
+        val next = player.upcomingIndices(limit = if (c.isLiteMode()) 1 else 2)
+            .map { player.getMediaItemAt(it) }
+            .filterNot { c.downloads.isDownloaded(it.mediaId) } // offline songs need nothing
+        if (next.isEmpty()) return
+        scope.launch(Dispatchers.IO) {
+            next.forEach { item ->
+                runCatching { c.resolver.resolve(item.mediaId, hq) }
+                if (item.asVideo) runCatching { c.resolver.resolve(item.mediaId, hq, video = true) }
+            }
+        }
+    }
+
+    /** MediaController strips URIs; rebuild playable items from the track id. */
+    private inner class Callback : MediaSession.Callback {
+        override fun onAddMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+        ): ListenableFuture<MutableList<MediaItem>> =
+            Futures.immediateFuture(mediaItems.map(::playable).toMutableList())
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = session?.player
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+    }
+
+    override fun onDestroy() {
+        stopWaiting()
+        scope.cancel()
+        session?.run { player.release(); release() }
+        session = null
+        super.onDestroy()
+    }
+}

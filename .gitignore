@@ -1,0 +1,28 @@
+# Build output
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Machine-specific
+local.properties
+
+# Signing: never commit the release key or its passwords
+*.keystore
+*.jks
+keystore.properties
+signing/
+
+# Recorded API responses used by some unit tests (large, may contain account data)
+test-fixtures/

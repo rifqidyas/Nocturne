@@ -1,0 +1,53 @@
+package dev.spooteer
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.spooteer.playback.PlayerController
+import dev.spooteer.ui.navigation.SpooteerRoot
+import dev.spooteer.ui.theme.SpooteerTheme
+import dev.spooteer.ui.theme.ThemeMode
+import dev.spooteer.ui.theme.isDark
+
+class MainActivity : ComponentActivity() {
+    private lateinit var player: PlayerController
+
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        player = PlayerController(this).also { it.connect() }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        setContent {
+            val state by container.store.state.collectAsStateWithLifecycle()
+            val mode = runCatching { ThemeMode.valueOf(state.settings.themeMode) }.getOrDefault(ThemeMode.SYSTEM)
+            val dark = mode.isDark()
+            // Language setting (English / Indonesian / phone language): applied live.
+            LaunchedEffect(state.settings.language) { container.applyLanguage(state.settings.language) }
+            // Status/navigation bar icons: light icons on dark theme, dark icons on light theme.
+            LaunchedEffect(dark) {
+                val style = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            SpooteerTheme(mode) { SpooteerRoot(player) }
+        }
+    }
+
+    override fun onDestroy() {
+        player.release()
+        super.onDestroy()
+    }
+}

@@ -1,0 +1,222 @@
+package dev.spooteer.playback
+
+import android.content.ComponentName
+import android.content.Context
+import android.view.SurfaceView
+import androidx.core.content.ContextCompat
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import dev.spooteer.container
+import dev.spooteer.data.model.Track
+import dev.spooteer.playback.QueueItems.asVideo
+import dev.spooteer.playback.QueueItems.isAuto
+import dev.spooteer.playback.QueueItems.isUserQueued
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** Everything except the playback position: changes rarely, so screens recompose rarely. */
+data class PlayerUi(
+    val track: Track? = null,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val shuffle: Boolean = false,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val queue: List<Track> = emptyList(),
+    /** Same size as [queue]: true for songs added by Autoplay. */
+    val queueAuto: List<Boolean> = emptyList(),
+    val queueIndex: Int = 0,
+    val error: String? = null,
+    /** Current item is playing as a music video (video + audio). */
+    val showingVideo: Boolean = false,
+)
+
+/** Position ticks every 500 ms; only the progress bar, seek bar and lyrics read it. */
+data class PlayerPosition(val positionMs: Long = 0, val durationMs: Long = 0) {
+    val fraction: Float get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+}
+
+/** UI-side handle to the playback service, exposed as StateFlows. */
+class PlayerController(private val context: Context) {
+    private val c = context.container
+    private var controller: MediaController? = null
+    private val pending = mutableListOf<(MediaController) -> Unit>()
+
+    private val _ui = MutableStateFlow(PlayerUi())
+    val ui: StateFlow<PlayerUi> = _ui.asStateFlow()
+
+    private val _position = MutableStateFlow(PlayerPosition())
+    val position: StateFlow<PlayerPosition> = _position.asStateFlow()
+
+    fun connect() {
+        if (controller != null) return
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val future = MediaController.Builder(context, token).buildAsync()
+        future.addListener({
+            val mc = runCatching { future.get() }.getOrNull() ?: return@addListener
+            controller = mc
+            mc.addListener(object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) {
+                    // The queue list is only rebuilt when the queue itself changed (cheap otherwise).
+                    val queueChanged = events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)
+                    publish(rebuildQueue = queueChanged)
+                }
+            })
+            // Video track stays off until a video surface is shown (saves data and battery).
+            setVideoTrackEnabled(mc, false)
+            pending.forEach { it(mc) }
+            pending.clear()
+            publish(rebuildQueue = true)
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    fun release() {
+        controller?.release()
+        controller = null
+    }
+
+    private fun withController(block: (MediaController) -> Unit) {
+        controller?.let(block) ?: run { pending += block; connect() }
+    }
+
+    /** Called by the UI ticker (only while visible and playing). */
+    fun tick() {
+        val mc = controller ?: return
+        _position.value = PlayerPosition(mc.currentPosition, mc.duration.coerceAtLeast(0))
+    }
+
+    private fun publish(rebuildQueue: Boolean) {
+        val mc = controller ?: return
+        val old = _ui.value
+        val (queue, auto) = if (rebuildQueue) {
+            val items = (0 until mc.mediaItemCount).map { mc.getMediaItemAt(it) }
+            val tracks = ArrayList<Track>(items.size)
+            val flags = ArrayList<Boolean>(items.size)
+            items.forEach { item -> c.findTrack(item.mediaId)?.let { tracks += it; flags += item.isAuto } }
+            tracks to flags
+        } else old.queue to old.queueAuto
+        val item = mc.currentMediaItem
+        val next = PlayerUi(
+            track = item?.mediaId?.let(c::findTrack),
+            isPlaying = mc.isPlaying,
+            isBuffering = mc.playbackState == Player.STATE_BUFFERING,
+            shuffle = mc.shuffleModeEnabled,
+            repeatMode = mc.repeatMode,
+            queue = queue,
+            queueAuto = auto,
+            queueIndex = mc.currentMediaItemIndex,
+            error = mc.playerError?.let { e ->
+                // No signal (driving, tunnel): the service keeps the song and resumes it by itself.
+                if (!PlaybackRecovery.isOnline(context)) dev.spooteer.i18n.tr("Menunggu sinyal internet… lagu dilanjutkan otomatis", "Waiting for internet… the song will continue by itself")
+                else dev.spooteer.i18n.tr("Gagal memutar: ", "Can't play: ") + e.message
+            },
+            showingVideo = item?.asVideo == true,
+        )
+        if (next != old) _ui.value = next
+        tick()
+    }
+
+    /**
+     * [asVideo]: true when started from a "Video" list, so official videos play
+     * with picture; songs always play audio-only.
+     */
+    fun play(all: List<Track>, startIndex: Int = 0, shuffle: Boolean = false, asVideo: Boolean = false) {
+        if (all.isEmpty()) return
+        // Songs YouTube Music doesn't have stay in the list (greyed out) but never play: no wrong song instead.
+        val start = all.getOrNull(startIndex.coerceIn(all.indices))
+        if (start != null && c.store.isUnavailable(start.id)) {
+            android.widget.Toast.makeText(context, dev.spooteer.i18n.tr("\"${start.title}\" tidak ada di YouTube Music. Pilih sumbernya lewat menu ⋮.", "\"${start.title}\" isn't on YouTube Music. Choose a source from the ⋮ menu."),
+                android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        val tracks = all.filterNot { c.store.isUnavailable(it.id) }
+        if (tracks.isEmpty()) return
+        val first = (if (start != null) tracks.indexOf(start) else 0).coerceAtLeast(0)
+        tracks.forEach { c.trackRegistry[it.id] = it }
+        withController { mc ->
+            mc.shuffleModeEnabled = shuffle
+            mc.setMediaItems(tracks.map { QueueItems.forTrack(it, asVideo = asVideo && it.video) }, first, 0)
+            mc.prepare()
+            mc.play()
+        }
+    }
+
+    /**
+     * "Tambahkan ke antrean": goes after the songs you queued before (keeping your
+     * order), right after the current song. Autoplay songs are then removed by the
+     * service, so yours take their place.
+     */
+    fun addToQueue(track: Track) {
+        c.trackRegistry[track.id] = track
+        withController { mc ->
+            if (mc.mediaItemCount == 0) {
+                mc.setMediaItem(QueueItems.forTrack(track, userQueued = true)); mc.prepare(); mc.play()
+                return@withController
+            }
+            var at = mc.currentMediaItemIndex + 1
+            while (at < mc.mediaItemCount && mc.getMediaItemAt(at).isUserQueued) at++
+            mc.addMediaItem(at, QueueItems.forTrack(track, userQueued = true))
+        }
+    }
+
+    /** Remove one song from the queue (used for single Autoplay songs). */
+    fun removeAt(index: Int) = withController { if (index in 0 until it.mediaItemCount && index != it.currentMediaItemIndex) it.removeMediaItem(index) }
+
+    /** Switch the current official video between "Video" and "Lagu" (audio only), keeping the position. */
+    fun setVideoMode(enabled: Boolean) = withController { mc ->
+        val index = mc.currentMediaItemIndex
+        val current = mc.currentMediaItem ?: return@withController
+        val track = c.findTrack(current.mediaId) ?: return@withController
+        if (!track.video) return@withController
+        val pos = mc.currentPosition
+        val wasPlaying = mc.playWhenReady
+        mc.replaceMediaItem(index, QueueItems.forTrack(track, asVideo = enabled, auto = current.isAuto, userQueued = current.isUserQueued))
+        mc.seekTo(index, pos)
+        mc.playWhenReady = wasPlaying
+    }
+
+    // ---- Video surface (Now Playing only) ------------------------------------
+
+    fun attachVideo(view: SurfaceView) = withController {
+        it.setVideoSurfaceView(view)
+        setVideoTrackEnabled(it, true)
+    }
+
+    fun detachVideo(view: SurfaceView) {
+        val mc = controller ?: return
+        mc.clearVideoSurfaceView(view)
+        setVideoTrackEnabled(mc, false)
+    }
+
+    private fun setVideoTrackEnabled(mc: MediaController, enabled: Boolean) {
+        mc.trackSelectionParameters = mc.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !enabled)
+            .build()
+    }
+
+    /** Pauses also while buffering; when stopped by an error (no signal), tapping retries right away. */
+    fun togglePlay() = withController {
+        if (it.playWhenReady && it.playbackState != Player.STATE_IDLE) it.pause()
+        else { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() }
+    }
+    /** Pause only if something plays (e.g. before listening with "Kenali musik"). */
+    fun pause() { controller?.takeIf { it.playWhenReady }?.pause() }
+    fun next() = withController { it.seekToNext() }
+    fun previous() = withController { it.seekToPrevious() }
+    fun seekTo(ms: Long) = withController { it.seekTo(ms); _position.value = _position.value.copy(positionMs = ms) }
+    fun skipToIndex(i: Int) = withController { it.seekTo(i, 0) }
+    fun toggleShuffle() = withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+    fun cycleRepeat() = withController {
+        it.repeatMode = when (it.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    companion object {
+        const val EXTRA_VIDEO = QueueItems.EXTRA_VIDEO
+    }
+}

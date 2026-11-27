@@ -1,0 +1,278 @@
+package dev.spooteer.data.local
+
+import android.content.Context
+import dev.spooteer.data.model.Track
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+
+@Serializable
+data class AppSettings(
+    val highQuality: Boolean = true,
+    val streamCacheMb: Int = 256,
+    /** ThemeMode name: SYSTEM (follow Android), LIGHT or DARK. */
+    val themeMode: String = "SYSTEM",
+    /** Add similar songs automatically when the queue runs out. */
+    val autoplay: Boolean = true,
+    /** Romanized line (Korean / Japanese romaji / Chinese pinyin) under each lyric line. */
+    val romanizeLyrics: Boolean = true,
+    /** AppLanguage name: SYSTEM (phone language), EN or ID. */
+    val language: String = "SYSTEM",
+    /** Lighter animations and image settings for slower phones (on by default for low-RAM phones). */
+    val liteMode: Boolean? = null,
+)
+
+@Serializable
+data class LocalState(
+    val settings: AppSettings = AppSettings(),
+    val liked: List<Track> = emptyList(),
+    val recent: List<Track> = emptyList(),
+    /** Track metadata for every downloaded track, keyed by track id. */
+    val downloaded: Map<String, Track> = emptyMap(),
+    /** trackId -> YouTube videoId, like Spotube's "matched tracks". */
+    val matches: Map<String, String> = emptyMap(),
+    /** Albums/playlists/artists saved locally (works without any account). */
+    val saved: List<dev.spooteer.data.model.CollectionRef> = emptyList(),
+    /** Playlists stored on the phone (imported from Spotify). */
+    val playlists: List<dev.spooteer.data.model.LocalPlaylist> = emptyList(),
+    /** Recent searches, newest first. */
+    val searchHistory: List<String> = emptyList(),
+    /** Matches checked by the strict matcher (or chosen by you). Older matches are re-checked. */
+    val verifiedMatches: Set<String> = emptySet(),
+    /** Songs YouTube Music doesn't have: shown greyed out, never replaced by another song. */
+    val unavailable: Set<String> = emptySet(),
+    /** Sources you picked yourself ("Pilih sumber audio"): never re-checked automatically. */
+    val manualMatches: Set<String> = emptySet(),
+    /** Matcher rules the confirmed matches were made with; older ones are checked again. */
+    val matchVersion: Int = 0,
+    /** Songs found with "Kenali musik", newest first. */
+    val recognized: List<dev.spooteer.data.recognize.RecognizedSong> = emptyList(),
+    /** Every play with its time, newest first; entries older than 2 days are dropped. */
+    val playHistory: List<HistoryEntry> = emptyList(),
+)
+
+@Serializable
+data class HistoryEntry(val track: Track, val playedAt: Long)
+
+/**
+ * Tiny JSON-file store. Small enough that a database (Room) would only add
+ * startup cost and APK size. Writes are debounced onto an IO coroutine.
+ */
+class LocalStore(context: Context) {
+    private val file = File(context.filesDir, "spooteer_state.json")
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val writeLock = Mutex()
+
+    private val _state = MutableStateFlow(load())
+    val state: StateFlow<LocalState> = _state.asStateFlow()
+
+    private fun load(): LocalState = runCatching {
+        if (file.exists()) json.decodeFromString(LocalState.serializer(), file.readText()) else LocalState()
+    }.getOrElse { LocalState() }
+
+    private val writePending = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Coalesced write: a burst of changes (matching a playlist, filling covers,
+     * song changes) becomes one file write ~400 ms later instead of one per change.
+     * Less CPU and garbage on slower phones, so less jank.
+     */
+    private fun persist() {
+        if (!writePending.compareAndSet(false, true)) return
+        scope.launch {
+            kotlinx.coroutines.delay(400)
+            writePending.set(false)
+            writeLock.withLock {
+                // Read the latest state inside the lock: parallel writes can't put an
+                // older snapshot on disk after a newer one.
+                val snapshot = _state.value
+                val tmp = File(file.parentFile, file.name + ".tmp")
+                tmp.writeText(json.encodeToString(LocalState.serializer(), snapshot))
+                tmp.renameTo(file) // atomic replace, no half-written state on crash
+            }
+        }
+    }
+
+    fun update(block: (LocalState) -> LocalState) {
+        _state.update(block)
+        persist()
+    }
+
+    fun isLiked(id: String) = _state.value.liked.any { it.id == id }
+
+    fun toggleLiked(track: Track): Boolean {
+        val nowLiked = !isLiked(track.id)
+        update { s ->
+            s.copy(liked = if (nowLiked) listOf(track) + s.liked else s.liked.filterNot { it.id == track.id })
+        }
+        return nowLiked
+    }
+
+    fun addRecent(track: Track) = update { s ->
+        s.copy(recent = (listOf(track) + s.recent.filterNot { it.id == track.id }).take(50))
+    }
+
+    fun rememberMatch(trackId: String, videoId: String) = update { s ->
+        s.copy(matches = s.matches + (trackId to videoId))
+    }
+
+    fun isSaved(id: String) = _state.value.saved.any { it.id == id }
+
+    fun toggleSaved(ref: dev.spooteer.data.model.CollectionRef) = update { s ->
+        s.copy(saved = if (s.saved.any { it.id == ref.id }) s.saved.filterNot { it.id == ref.id } else listOf(ref) + s.saved)
+    }
+
+    fun forgetMatch(trackId: String) = update { s ->
+        s.copy(matches = s.matches - trackId, verifiedMatches = s.verifiedMatches - trackId, unavailable = s.unavailable - trackId)
+    }
+
+    fun setVerifiedMatch(trackId: String, videoId: String, manual: Boolean = false) = update { s ->
+        s.copy(
+            matches = s.matches + (trackId to videoId), verifiedMatches = s.verifiedMatches + trackId,
+            unavailable = s.unavailable - trackId,
+            manualMatches = if (manual) s.manualMatches + trackId else s.manualMatches - trackId,
+        )
+    }
+
+    fun markUnavailable(trackId: String) = update { s ->
+        if (trackId in s.manualMatches) return@update s // your own choice wins
+        s.copy(matches = s.matches - trackId, verifiedMatches = s.verifiedMatches - trackId, unavailable = s.unavailable + trackId)
+    }
+
+    /**
+     * After the matching rules change: automatic results are checked again (your
+     * own choices are kept). Returns true if anything was reset.
+     */
+    fun upgradeMatchRules(version: Int): Boolean {
+        if (_state.value.matchVersion >= version) return false
+        update { s ->
+            s.copy(verifiedMatches = s.verifiedMatches.intersect(s.manualMatches), unavailable = emptySet(), matchVersion = version)
+        }
+        return true
+    }
+
+    fun isUnavailable(trackId: String) = trackId in _state.value.unavailable
+
+    /** The YouTube video to play for a Spotify song, only if the strict matcher (or you) confirmed it. */
+    fun verifiedMatch(trackId: String): String? = _state.value.let { s -> s.matches[trackId]?.takeIf { trackId in s.verifiedMatches } }
+
+    fun findTrack(id: String): Track? {
+        val s = _state.value
+        return s.downloaded[id] ?: s.liked.firstOrNull { it.id == id } ?: s.recent.firstOrNull { it.id == id }
+            ?: s.playlists.firstNotNullOfOrNull { p -> p.tracks.firstOrNull { it.id == id } }
+    }
+
+    /** Adds or replaces (same id) a local playlist, e.g. a re-import from Spotify. */
+    fun savePlaylist(p: dev.spooteer.data.model.LocalPlaylist) = update { s ->
+        s.copy(playlists = listOf(p) + s.playlists.filterNot { it.id == p.id })
+    }
+
+    fun deletePlaylist(id: String) = update { s -> s.copy(playlists = s.playlists.filterNot { it.id == id }) }
+
+    // ---- Your own playlists (no account needed) -------------------------------------
+
+    /** Creates an empty playlist made in Nocturne; returns its id. */
+    fun createPlaylist(name: String): String {
+        val id = "Nocturne-${System.currentTimeMillis()}"
+        update { s -> s.copy(playlists = listOf(dev.spooteer.data.model.LocalPlaylist(id, name.trim(), SOURCE_WAVE, emptyList())) + s.playlists) }
+        return id
+    }
+
+    /** Adds songs at the end; returns false if all were already in it. */
+    fun addToPlaylist(playlistId: String, tracks: List<Track>): Boolean {
+        var added = false
+        update { s ->
+            s.copy(playlists = s.playlists.map { p ->
+                if (p.id != playlistId) p
+                else {
+                    val have = p.tracks.mapTo(HashSet()) { it.id }
+                    val new = tracks.filter { it.id !in have }
+                    added = new.isNotEmpty()
+                    p.copy(tracks = p.tracks + new)
+                }
+            })
+        }
+        return added
+    }
+
+    fun removeFromPlaylist(playlistId: String, index: Int) = update { s ->
+        s.copy(playlists = s.playlists.map { p ->
+            if (p.id != playlistId || index !in p.tracks.indices) p else p.copy(tracks = p.tracks.filterIndexed { i, _ -> i != index })
+        })
+    }
+
+    fun renamePlaylist(playlistId: String, name: String) = update { s ->
+        s.copy(playlists = s.playlists.map { if (it.id == playlistId) it.copy(name = name.trim()) else it })
+    }
+
+    /** Fills in missing covers (trackId -> url) everywhere the track is stored. */
+    fun applyArtwork(art: Map<String, String>) {
+        if (art.isEmpty()) return
+        fun Track.fill() = if (artworkUrl == null) art[id]?.let { copy(artworkUrl = it) } ?: this else this
+        update { s ->
+            s.copy(
+                playlists = s.playlists.map { p -> p.copy(tracks = p.tracks.map { it.fill() }) },
+                liked = s.liked.map { it.fill() },
+                recent = s.recent.map { it.fill() },
+                downloaded = s.downloaded.mapValues { it.value.fill() },
+            )
+        }
+    }
+
+    // ---- Recognized songs ("Kenali musik") ------------------------------------------
+
+    fun addRecognized(song: dev.spooteer.data.recognize.RecognizedSong) = update { s ->
+        s.copy(recognized = (listOf(song) + s.recognized.filterNot { it.title == song.title && it.artist == song.artist }).take(30))
+    }
+
+    fun removeRecognized(song: dev.spooteer.data.recognize.RecognizedSong) = update { s -> s.copy(recognized = s.recognized - song) }
+
+    // ---- Play history: kept 2 days -----------------------------------------------------
+
+    /** Records a play; the same song played again within a minute isn't listed twice. */
+    fun addHistory(track: Track, now: Long = System.currentTimeMillis()) = update { s ->
+        val recent = s.playHistory.firstOrNull()
+        val list = if (recent != null && recent.track.id == track.id && now - recent.playedAt < 60_000) s.playHistory
+        else listOf(HistoryEntry(track, now)) + s.playHistory
+        s.copy(playHistory = list.filter { now - it.playedAt < HISTORY_KEEP_MS }.take(500))
+    }
+
+    /** The last 2 days (older entries are hidden right away and removed on the next write). */
+    fun history(now: Long = System.currentTimeMillis()): List<HistoryEntry> =
+        _state.value.playHistory.filter { now - it.playedAt < HISTORY_KEEP_MS }
+
+    fun removeHistory(entry: HistoryEntry) = update { s -> s.copy(playHistory = s.playHistory - entry) }
+
+    fun clearHistory() = update { s -> s.copy(playHistory = emptyList()) }
+
+    // ---- Search history (like YouTube / Spotify: newest first, no duplicates) ----
+
+    fun addSearch(q: String) {
+        val t = q.trim()
+        if (t.isEmpty()) return
+        update { s -> s.copy(searchHistory = (listOf(t) + s.searchHistory.filterNot { it.equals(t, ignoreCase = true) }).take(MAX_HISTORY)) }
+    }
+
+    fun removeSearch(q: String) = update { s -> s.copy(searchHistory = s.searchHistory - q) }
+
+    fun clearSearches() = update { s -> s.copy(searchHistory = emptyList()) }
+
+    companion object {
+        private const val MAX_HISTORY = 30
+        /** Source of playlists you create in Nocturne (vs "Spotify" for imports). */
+        const val SOURCE_WAVE = "Wave"
+        /** Play history is kept for 2 days. */
+        const val HISTORY_KEEP_MS = 2 * 24 * 60 * 60 * 1000L
+    }
+}

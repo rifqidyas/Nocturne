@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Light system mode: white window so cold start doesn't flash black.
+         The dark variant lives in values-night/themes.xml. -->
+    <style name="Theme.Spooteer" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/spooteer_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <color name="spooteer_bg">#FFF7FBFF</color>
+    <color name="spooteer_accent">#FF1591DC</color>
+</resources>
