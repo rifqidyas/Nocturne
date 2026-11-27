@@ -35,8 +35,9 @@ Ambil file APK terbaru di halaman **[Releases](../../releases)**, lalu pasang di
 > menampilkan peringatan "aplikasi tidak dikenal" saat pertama kali dipasang. Pilih
 > **Detail lainnya → Tetap instal**. Hanya pasang APK dari halaman Releases repo ini.
 
-Kalau kamu pernah memasang versi lama bernama *Wave*, hapus dulu versi itu. Nocturne memakai ID
-aplikasi dan kunci tanda tangan baru, jadi keduanya tidak bisa saling memperbarui.
+Kalau kamu pernah memasang versi lama bernama *Wave*, Nocturne akan terpasang sebagai aplikasi
+terpisah karena memakai ID aplikasi dan kunci tanda tangan baru. Wave bisa dihapus setelahnya.
+Data di Wave (lagu yang disukai, playlist, unduhan) tidak ikut pindah.
 
 ## Build dari source
 
