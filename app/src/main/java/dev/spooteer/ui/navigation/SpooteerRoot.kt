@@ -49,6 +49,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import dev.spooteer.container
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.ui.geometry.CornerRadius
@@ -161,13 +168,62 @@ private const val OUT_MS = 160
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.isTabSwitch() =
     initialState.destination.route in tabRoutes && targetState.destination.route in tabRoutes
 
+/** +1 when moving to a tab on the right, -1 to the left (tab switches slide that way). */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabDirection(): Int {
+    val from = Tab.entries.indexOfFirst { it.route == initialState.destination.route }
+    val to = Tab.entries.indexOfFirst { it.route == targetState.destination.route }
+    return if (to >= from) 1 else -1
+}
+
 private val enter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-    if (isTabSwitch()) fadeIn(tween(220, delayMillis = 60, easing = LinearOutSlowInEasing))
-    else fadeIn(tween(220, delayMillis = 50, easing = LinearOutSlowInEasing)) +
+    if (isTabSwitch()) {
+        // Tabs slide in from the side you swiped (or tapped) toward.
+        val dir = tabDirection()
+        fadeIn(tween(220, delayMillis = 40, easing = LinearOutSlowInEasing)) +
+            slideInHorizontally(tween(IN_MS, easing = Emphasized)) { it * dir / 5 }
+    } else fadeIn(tween(220, delayMillis = 50, easing = LinearOutSlowInEasing)) +
         slideInHorizontally(tween(IN_MS, easing = Emphasized)) { it / 10 }
 }
 private val exit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
-    fadeOut(tween(OUT_MS, easing = FastOutLinearInEasing))
+    if (isTabSwitch()) {
+        val dir = tabDirection()
+        fadeOut(tween(OUT_MS, easing = FastOutLinearInEasing)) +
+            slideOutHorizontally(tween(220, easing = EmphasizedAccelerate)) { -it * dir / 6 }
+    } else fadeOut(tween(OUT_MS, easing = FastOutLinearInEasing))
+}
+
+/**
+ * Swipe left/right anywhere on a tab's main screen to go to the next/previous tab.
+ * Watches touches last (after the screen): if a row, pager, slider or list used the swipe,
+ * nothing happens, so carousels and scrolling keep working as before.
+ */
+private fun Modifier.tabSwipe(enabled: () -> Boolean, onSwipe: (Int) -> Unit): Modifier = pointerInput(Unit) {
+    val minDistance = 72.dp.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+        if (!enabled()) return@awaitEachGesture
+        val velocity = VelocityTracker()
+        velocity.addPosition(down.uptimeMillis, down.position)
+        var dx = 0f
+        var dy = 0f
+        var usedByChild = false
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Final)
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (change.isConsumed) usedByChild = true
+            if (!change.pressed) break
+            dx += change.position.x - change.previousPosition.x
+            dy += change.position.y - change.previousPosition.y
+            velocity.addPosition(change.uptimeMillis, change.position)
+            if (event.changes.size > 1) usedByChild = true // pinch etc.
+        }
+        if (usedByChild) return@awaitEachGesture
+        val vx = velocity.calculateVelocity().x
+        val horizontal = kotlin.math.abs(dx) > kotlin.math.abs(dy) * 2f
+        if (horizontal && (kotlin.math.abs(dx) > minDistance || (kotlin.math.abs(vx) > 1200f && kotlin.math.abs(dx) > minDistance / 3))) {
+            onSwipe(if (dx < 0) 1 else -1)
+        }
+    }
 }
 private val popEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
     fadeIn(tween(220, delayMillis = 50, easing = LinearOutSlowInEasing)) +
@@ -251,6 +307,15 @@ fun SpooteerRoot(player: PlayerController) {
     )
     val chromeHeight = remember { mutableIntStateOf(0) }
 
+    // "Latar belakang": your own picture behind every tab and Search, dimmed for readability.
+    val rootContainer = androidx.compose.ui.platform.LocalContext.current.container
+    val bgPrefs by remember(store) {
+        store.state.map { Triple(it.settings.customBackground, it.settings.backgroundDim, it.settings.liteMode) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(store.state.value.settings.let { Triple(it.customBackground, it.backgroundDim, it.liteMode) })
+    val pictureState = dev.spooteer.ui.theme.CustomBackground.remember(bgPrefs.first, remember(bgPrefs) { rootContainer.isLiteMode() })
+    val hasPicture = pictureState.value != null
+    val dimState = rememberUpdatedState(bgPrefs.second)
+
     CompositionLocalProvider(
         dev.spooteer.ui.components.LocalTrackMarks provides marks,
         dev.spooteer.ui.screens.LocalBottomChromeHeight provides chromeHeight,
@@ -259,7 +324,21 @@ fun SpooteerRoot(player: PlayerController) {
         heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         Box(
             Modifier.fillMaxSize().then(underSheet).drawBehind {
-                drawRect(Brush.verticalGradient(glow, startY = 0f, endY = size.height * 0.5f))
+                val picture = pictureState.value
+                if (picture != null) {
+                    // Fill the screen like a wallpaper (center crop), then a dark (light theme: white)
+                    // veil so text stays readable on any photo.
+                    val scale = maxOf(size.width / picture.width, size.height / picture.height)
+                    val w = (picture.width * scale).toInt(); val h = (picture.height * scale).toInt()
+                    drawImage(
+                        picture,
+                        dstOffset = IntOffset(((size.width - w) / 2).toInt(), ((size.height - h) / 2).toInt()),
+                        dstSize = IntSize(w, h),
+                    )
+                    drawRect((if (dark) Color.Black else Color.White).copy(alpha = dimState.value))
+                } else {
+                    drawRect(Brush.verticalGradient(glow, startY = 0f, endY = size.height * 0.5f))
+                }
                 val musicAlpha = musicAlphaState.value
                 if (musicAlpha > 0f) {
                     drawRect(Brush.verticalGradient(
@@ -270,7 +349,13 @@ fun SpooteerRoot(player: PlayerController) {
             },
         )
         NavHost(
-            nav, startDestination = Tab.HOME.route, modifier = Modifier.fillMaxSize().then(underSheet),
+            nav, startDestination = Tab.HOME.route,
+            modifier = Modifier.fillMaxSize().then(underSheet).tabSwipe(
+                enabled = { !nowPlayingOpen && nav.currentDestination?.route in tabRoutes },
+            ) { dir ->
+                val current = Tab.entries.firstOrNull { it.route == nav.currentDestination?.route } ?: return@tabSwipe
+                Tab.entries.getOrNull(current.ordinal + dir)?.let { nav.selectTab(it, current) }
+            },
             enterTransition = enter, exitTransition = exit, popEnterTransition = popEnter, popExitTransition = popExit,
         ) {
             composable(Tab.HOME.route) { HomeScreen(player, nav) }
@@ -278,6 +363,7 @@ fun SpooteerRoot(player: PlayerController) {
             composable(Tab.RECOGNIZE.route) { dev.spooteer.ui.screens.RecognizeScreen(player, nav) }
             composable(Tab.LIBRARY.route) { LibraryScreen(nav) }
             composable("history") { dev.spooteer.ui.screens.HistoryScreen(player, nav) }
+            composable("together") { dev.spooteer.ui.screens.ListenTogetherScreen(player, nav) }
             composable("settings") { SettingsScreen(nav) }
             composable("import") { ImportScreen(nav) }
             composable(
@@ -296,7 +382,10 @@ fun SpooteerRoot(player: PlayerController) {
         Box(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().then(underSheet)
                 .windowInsetsTopHeight(WindowInsets.statusBars)
-                .background(glow.first().compositeOver(bg).copy(alpha = 0.97f)),
+                .background(
+                    if (hasPicture) bg.copy(alpha = 0.6f)
+                    else glow.first().compositeOver(bg).copy(alpha = 0.97f),
+                ),
         )
 
         // Bottom chrome: fade (tinted by the playing song) + floating mini player + floating tab bar.
@@ -374,6 +463,12 @@ fun SpooteerRoot(player: PlayerController) {
         // "Tambahkan ke playlist", from any song's ⋮ menu.
         val adding by appContainer.playlistPicker.collectAsStateWithLifecycle()
         adding?.let { t -> dev.spooteer.ui.screens.PlaylistPickerDialog(t) { appContainer.playlistPicker.value = null } }
+        // New version on GitHub: "Nocturne x.y tersedia" with in-app download and install.
+        dev.spooteer.ui.screens.UpdateDialogHost()
+        LaunchedEffect(Unit) {
+            delay(4000) // after startup work, so the check never slows the first screen
+            appContainer.updater.checkIfDue()
+        }
     }
     }
 }

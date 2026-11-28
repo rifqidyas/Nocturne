@@ -30,6 +30,20 @@ data class AppSettings(
     val language: String = "SYSTEM",
     /** Lighter animations and image settings for slower phones (on by default for low-RAM phones). */
     val liteMode: Boolean? = null,
+    /** Material You: accent colours from the phone's wallpaper (Android 12+). */
+    val dynamicColor: Boolean = false,
+    /** Full-screen lyrics hide the clock/battery bar. */
+    val hideStatusBarInLyrics: Boolean = true,
+    /** Tap a lyric line to jump to that part of the song. */
+    val tapLyricsToSeek: Boolean = true,
+    /** Play/pause button on the cover in full-screen lyrics. */
+    val lyricsCoverPlayPause: Boolean = true,
+    /** Swipe the mini player left/right for the next/previous song. */
+    val miniPlayerSwipe: Boolean = true,
+    /** Your own background picture behind every tab: version stamp of the saved file (0 = none). */
+    val customBackground: Long = 0,
+    /** How much the background picture is darkened (light theme: lightened) for readability, 0..0.85. */
+    val backgroundDim: Float = 0.45f,
 )
 
 @Serializable

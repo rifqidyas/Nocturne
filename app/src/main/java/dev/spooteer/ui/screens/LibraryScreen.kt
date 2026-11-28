@@ -100,9 +100,10 @@ fun LibraryScreen(nav: NavHostController) {
     val ytmSignedIn = ytm is YtmAccountState.SignedIn
     var creating by remember { mutableStateOf(false) }
     // Signed in to YouTube Music: your library there (playlists, albums, artists).
-    val (account, _) = rememberLoad("library-account", ytmSignedIn) {
+    val accountBlock: suspend () -> List<CollectionRef> = {
         if (c.ytmAccount.isSignedIn) c.youtubeMusic.library() else emptyList()
     }
+    val (account, _, refreshAccount) = rememberRefreshableLoad("library-account", ytmSignedIn, fresh = accountBlock, block = accountBlock)
     val accountItems = (account.value as? Load.Ok)?.data.orEmpty()
     val all = (local.playlists.map { it.ref() } + accountItems + local.saved).distinctBy { it.id }
     val f = LibFilter.entries[filter]
@@ -132,6 +133,9 @@ fun LibraryScreen(nav: NavHostController) {
     }
 
     Box(Modifier.fillMaxSize()) {
+    // Pull down to reload your YouTube Music library (local playlists are always up to date;
+    // the short pause makes the gesture feel acknowledged even without an account).
+    PullRefresh(onRefresh = { refreshAccount(); kotlinx.coroutines.delay(400) }) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         modifier = Modifier.fillMaxSize(),
@@ -175,6 +179,7 @@ fun LibraryScreen(nav: NavHostController) {
                 modifier = Modifier.padding(vertical = 12.dp),
             )
         }
+    }
     }
         // New playlist (no account needed): round blue button, bottom right, just above the
         // mini player / tab bar (follows it up when a song starts playing).

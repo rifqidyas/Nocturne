@@ -39,6 +39,14 @@ class AppContainer(private val context: Context) {
             .build()
     }
 
+    /** "Dengar bersama": same song, same moment, on friends' phones (join with a code). */
+    val together by lazy { dev.spooteer.data.together.ListenTogether(http) { videoIdOf(it) } }
+
+    /** In-app updates from GitHub Releases. */
+    val updater by lazy {
+        dev.spooteer.data.update.AppUpdater(context, http, BuildConfig.VERSION_NAME, BuildConfig.UPDATE_REPO)
+    }
+
     val store by lazy {
         // Matches confirmed under older matching rules are checked again before anything plays.
         LocalStore(context).also { it.upgradeMatchRules(dev.spooteer.data.match.TrackMatcher.RULES_VERSION) }

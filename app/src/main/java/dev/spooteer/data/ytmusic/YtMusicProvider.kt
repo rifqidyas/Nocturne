@@ -99,10 +99,12 @@ class YtMusicProvider(
      * + Explore (new albums, trending songs, new music videos). 2 requests,
      * cached 30 min. [moodParams] = a mood chip's filter.
      */
-    suspend fun homeFeed(moodParams: String? = null): HomeFeed {
+    suspend fun homeFeed(moodParams: String? = null, fresh: Boolean = false): HomeFeed {
         // Signed in: YouTube Music's personal Home (your recommendations); otherwise the public one.
         val personal = signedIn
         val key = (moodParams ?: "home") + if (personal) "|auth" else ""
+        // Pull to refresh: skip both caches and fetch now.
+        if (fresh) return fetchHome(moodParams, personal, key)
         homeCache[key]?.let { (at, feed) -> if (System.currentTimeMillis() - at < 30 * 60_000) return feed }
         // Stale-while-revalidate from disk: Home appears instantly on app start (also on a
         // slow connection); a fresh copy is fetched in the background for next time.

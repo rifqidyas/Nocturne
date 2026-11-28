@@ -24,8 +24,10 @@ android {
         applicationId = "dev.nocturne.music"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.0.0"
+        versionCode = 5
+        versionName = "1.1.0"
+        // GitHub repo whose Releases the in-app updater checks ("owner/name").
+        buildConfigField("String", "UPDATE_REPO", "\"rifqidyas/Nocturne\"")
     }
 
     signingConfigs {

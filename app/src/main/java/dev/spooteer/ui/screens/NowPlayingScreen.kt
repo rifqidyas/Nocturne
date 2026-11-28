@@ -110,6 +110,14 @@ import dev.spooteer.ui.components.rememberSmoothPosition
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.draw.drawBehind
 import kotlinx.coroutines.launch
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.layout.onSizeChanged
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @Composable
 fun MiniPlayer(ui: PlayerUi, player: PlayerController, onOpen: () -> Unit, modifier: Modifier = Modifier) {
@@ -118,15 +126,44 @@ fun MiniPlayer(ui: PlayerUi, player: PlayerController, onOpen: () -> Unit, modif
     // Colour of the playing song's cover; read only while drawing, so a colour change
     // animates without recomposing the mini player every frame.
     val tint = rememberArtworkColor(track.artworkUrl, Sp.tintFor(track.album ?: track.id))
+    // Swipe left = next song, right = previous: cover and title follow the finger, slide out,
+    // and the new song slides in from the other side (offset read only while drawing).
+    val swipeOn by remember(c) {
+        c.store.state.map { it.settings.miniPlayerSwipe }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(c.store.state.value.settings.miniPlayerSwipe)
+    val scope = rememberCoroutineScope()
+    val slide = remember { Animatable(0f) }
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    val hDrag = rememberDraggableState { d -> scope.launch { slide.snapTo(slide.value + d) } }
+    fun release(velocity: Float) = scope.launch {
+        val goNext = slide.value < -widthPx * 0.28f || velocity < -1400f
+        val goPrev = slide.value > widthPx * 0.28f || velocity > 1400f
+        if (goNext || goPrev) {
+            val out = if (goNext) -widthPx else widthPx
+            slide.animateTo(out, tween(150, easing = FastOutLinearInEasing), initialVelocity = velocity)
+            if (goNext) player.next() else player.previous()
+            slide.snapTo(-out * 0.45f)
+        }
+        slide.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 420f))
+    }
+    val slideLayer = Modifier.graphicsLayer {
+        translationX = slide.value
+        alpha = 1f - (kotlin.math.abs(slide.value) / widthPx).coerceIn(0f, 1f) * 0.8f
+    }
     // Pill-shaped mini player: round artwork wrapped in a progress ring, then prev / play / next.
     Row(
         modifier.fillMaxWidth().height(66.dp).shadow(8.dp, CircleShape).clip(CircleShape)
+            .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .drawBehind { drawRect(Brush.horizontalGradient(listOf(lerpDark(tint.value), Color(0xFF1A1D23)))) }
+            .then(
+                if (swipeOn) Modifier.draggable(hDrag, Orientation.Horizontal, onDragStopped = { v -> release(v) })
+                else Modifier,
+            )
             .clickable(onClick = onOpen)
             .padding(start = 7.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(slideLayer, contentAlignment = Alignment.Center) {
             // The ring glides with the music (drawn every frame, nothing recomposed).
             // A small, slow ring: ~8 updates a second look continuous and keep the GPU mostly idle.
             val pos = rememberSmoothPosition(player, ui.isPlaying, active = true, lite = c.isLiteMode(), minFrameMs = 125)
@@ -137,7 +174,7 @@ fun MiniPlayer(ui: PlayerUi, player: PlayerController, onOpen: () -> Unit, modif
             CoverArt(track.artworkUrl, 44.dp, shape = CircleShape)
         }
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).then(slideLayer)) {
             Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
             Text(track.artistLine, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
         }
@@ -393,7 +430,8 @@ fun NowPlayingScreen(
 
             ui.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
-            LyricsCard(lyrics, roman, player, tintState, visible = active, onFullscreen = { fullscreenLyrics = true })
+            LyricsCard(lyrics, roman, player, tintState, visible = active, tapToSeek = local.settings.tapLyricsToSeek,
+                onFullscreen = { fullscreenLyrics = true })
             Spacer(Modifier.height(32.dp))
         }
 
@@ -405,7 +443,9 @@ fun NowPlayingScreen(
             exit = androidx.compose.animation.fadeOut(tween(160)) +
                 androidx.compose.animation.slideOutVertically(tween(180)) { it / 14 },
         ) {
-            lyrics?.let { FullscreenLyrics(track, it, roman, ui, player, tintState) { fullscreenLyrics = false } }
+            lyrics?.let {
+                FullscreenLyrics(track, it, roman, ui, player, tintState, local.settings) { fullscreenLyrics = false }
+            }
         }
     }
     androidx.activity.compose.BackHandler(enabled = fullscreenLyrics) { fullscreenLyrics = false }
@@ -437,18 +477,44 @@ private fun LyricLineWithRoman(
 @Composable
 private fun FullscreenLyrics(
     track: dev.spooteer.data.model.Track, lyrics: Lyrics, roman: List<String?>,
-    ui: PlayerUi, player: PlayerController, tint: androidx.compose.runtime.State<Color>, onClose: () -> Unit,
+    ui: PlayerUi, player: PlayerController, tint: androidx.compose.runtime.State<Color>,
+    settings: dev.spooteer.data.local.AppSettings, onClose: () -> Unit,
 ) {
     val view = androidx.compose.ui.platform.LocalView.current
     DisposableEffect(Unit) {
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = false }
     }
+    // "Sembunyikan status bar": clock and battery hide while the lyrics fill the screen
+    // (a swipe from the top shows them for a moment).
+    val hideBar = settings.hideStatusBarInLyrics
+    DisposableEffect(hideBar) {
+        val window = (view.context as? android.app.Activity)?.window
+        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
+        if (hideBar && controller != null) {
+            controller.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(androidx.core.view.WindowInsetsCompat.Type.statusBars())
+        }
+        onDispose { controller?.show(androidx.core.view.WindowInsetsCompat.Type.statusBars()) }
+    }
     val bg = Sp.Bg
     Box(Modifier.fillMaxSize().drawBehind { drawRect(Brush.verticalGradient(listOf(lerpDark(tint.value), bg, bg))) }) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                CoverArt(track.artworkUrl, 44.dp, shape = CircleShape)
+                if (settings.lyricsCoverPlayPause) {
+                    // Cover with a play/pause button on top: pause without leaving the lyrics.
+                    Box(
+                        Modifier.size(52.dp).clip(CircleShape).clickable(onClick = player::togglePlay),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CoverArt(track.artworkUrl, 52.dp, shape = CircleShape)
+                        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.38f)))
+                        Icon(
+                            if (ui.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            tr("Putar/Jeda", "Play/Pause"), tint = Color.White, modifier = Modifier.size(26.dp),
+                        )
+                    }
+                } else CoverArt(track.artworkUrl, 44.dp, shape = CircleShape)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -475,7 +541,8 @@ private fun FullscreenLyrics(
                         LyricLineWithRoman(
                             line.text, roman.getOrNull(i), color, 26.sp,
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                                .clickable { player.seekTo(line.timeMs) }.padding(vertical = 9.dp),
+                                .then(if (settings.tapLyricsToSeek) Modifier.clickable { player.seekTo(line.timeMs) } else Modifier)
+                                .padding(vertical = 9.dp),
                         )
                     }
                 }
@@ -597,7 +664,7 @@ private fun SeekBar(player: PlayerController, playing: Boolean, active: Boolean,
 @Composable
 private fun LyricsCard(
     lyrics: Lyrics?, roman: List<String?>, player: PlayerController, tint: androidx.compose.runtime.State<Color>,
-    visible: Boolean, onFullscreen: () -> Unit,
+    visible: Boolean, tapToSeek: Boolean, onFullscreen: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxWidth().padding(top = 24.dp).clip(RoundedCornerShape(22.dp))
@@ -625,7 +692,11 @@ private fun LyricsCard(
                         LyricLineWithRoman(
                             line.text, roman.getOrNull(i),
                             when { i == active -> Color.White; i < active -> Color.White.copy(alpha = 0.6f); else -> Color.White.copy(alpha = 0.32f) },
-                            22.sp, modifier = Modifier.padding(vertical = 5.dp),
+                            22.sp,
+                            // "Ganti lirik dengan ketukan": tap a line to jump to it in the song.
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .then(if (tapToSeek) Modifier.clickable { player.seekTo(line.timeMs) } else Modifier)
+                                .padding(vertical = 5.dp),
                         )
                     }
                 }

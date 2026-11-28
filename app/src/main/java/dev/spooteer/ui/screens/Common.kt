@@ -20,6 +20,10 @@ import dev.spooteer.playback.PlayerController
 import dev.spooteer.ui.components.TrackMenuAction
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.statusBars
 
 /** Loading / success / error wrapper for screen data. */
 sealed interface Load<out T> {
@@ -41,6 +45,15 @@ class ScreenDataStore : ViewModel() {
     fun entry(key: String, block: suspend () -> Any?): Entry =
         entries.getOrPut(key) { Entry(mutableStateOf(Load.Loading)).also { load(it, block, showLoading = true) } }
 
+    /** Pull to refresh: keeps what's on screen, swaps in the new data when it arrives (old data stays on failure). */
+    suspend fun refresh(e: Entry, block: suspend () -> Any?) {
+        e.job?.cancel()
+        runCatching { block() }
+            .onSuccess { e.state.value = Load.Ok(it) }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it
+                if (e.state.value !is Load.Ok<*>) e.state.value = Load.Err(it.message ?: tr("Terjadi kesalahan", "Something went wrong")) }
+    }
+
     fun load(e: Entry, block: suspend () -> Any?, showLoading: Boolean) {
         e.job?.cancel()
         if (showLoading) e.state.value = Load.Loading
@@ -59,6 +72,52 @@ fun <T> rememberLoad(vararg key: Any?, block: suspend () -> T): Pair<State<Load<
     val k = key.joinToString("|")
     val entry = remember(store, k) { store.entry(k) { latest.value() } }
     return (entry.state as State<Load<T>>) to { store.load(entry, { latest.value() }, showLoading = true) }
+}
+
+/** Like [rememberLoad], plus a suspend "pull to refresh" that runs [fresh] and keeps the old data visible meanwhile. */
+@Suppress("UNCHECKED_CAST")
+@Composable
+fun <T> rememberRefreshableLoad(
+    vararg key: Any?, fresh: suspend () -> T, block: suspend () -> T,
+): Triple<State<Load<T>>, () -> Unit, suspend () -> Unit> {
+    val store: ScreenDataStore = viewModel()
+    val latest = rememberUpdatedState(block)
+    val latestFresh = rememberUpdatedState(fresh)
+    val k = key.joinToString("|")
+    val entry = remember(store, k) { store.entry(k) { latest.value() } }
+    return Triple(
+        entry.state as State<Load<T>>,
+        { store.load(entry, { latest.value() }, showLoading = true) },
+        { store.refresh(entry) { latestFresh.value() } },
+    )
+}
+
+/**
+ * Pull down from the top to reload. The spinner uses the app's accent colour and
+ * stays until [onRefresh] finishes.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun PullRefresh(onRefresh: suspend () -> Unit, content: @Composable () -> Unit) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var refreshing by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val state = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = refreshing,
+        onRefresh = {
+            refreshing = true
+            scope.launch { try { onRefresh() } finally { refreshing = false } }
+        },
+        state = state,
+        indicator = {
+            androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(
+                state = state, isRefreshing = refreshing,
+                containerColor = dev.spooteer.ui.theme.Sp.CardHigh, color = dev.spooteer.ui.theme.Sp.Accent,
+                modifier = androidx.compose.ui.Modifier.align(androidx.compose.ui.Alignment.TopCenter)
+                    .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.statusBars),
+            )
+        },
+    ) { content() }
 }
 
 fun toggleLike(context: Context, track: Track) {

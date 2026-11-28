@@ -203,6 +203,15 @@ class PlayerController(private val context: Context) {
     }
     /** Pause only if something plays (e.g. before listening with "Kenali musik"). */
     fun pause() { controller?.takeIf { it.playWhenReady }?.pause() }
+    /** Play if paused (does nothing while already playing). */
+    fun resume() = withController {
+        if (!it.playWhenReady || it.playbackState == Player.STATE_IDLE) {
+            if (it.playbackState == Player.STATE_IDLE) it.prepare()
+            it.play()
+        }
+    }
+    /** Exact position right now (the [position] flow only ticks while the UI shows progress). */
+    fun currentPositionMs(): Long = controller?.currentPosition ?: _position.value.positionMs
     fun next() = withController { it.seekToNext() }
     fun previous() = withController { it.seekToPrevious() }
     fun seekTo(ms: Long) = withController { it.seekTo(ms); _position.value = _position.value.copy(positionMs = ms) }

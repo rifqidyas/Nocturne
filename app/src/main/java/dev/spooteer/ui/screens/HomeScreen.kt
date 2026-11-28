@@ -114,11 +114,14 @@ fun HomeScreen(player: PlayerController, nav: NavHostController) {
     val signedIn = ytm as? dev.spooteer.data.ytmusic.YtmAccountState.SignedIn
     var mood by rememberSaveable { mutableStateOf(FOR_YOU) }
     // Reloads when the language changes (YouTube Music's shelves and moods are in that language).
-    val (home, retry) = rememberLoad("home", Lang.youtubeCode, signedIn != null) { c.youtubeMusic.homeFeed() }
+    val (home, retry, refreshHome) = rememberRefreshableLoad(
+        "home", Lang.youtubeCode, signedIn != null, fresh = { c.youtubeMusic.homeFeed(fresh = true) },
+    ) { c.youtubeMusic.homeFeed() }
     // Signed in to YouTube Music: your playlists there also appear under "Koleksimu".
-    val (accountPlaylists, _) = rememberLoad("home-account", signedIn != null) {
+    val accountBlock: suspend () -> List<CollectionRef> = {
         if (c.ytmAccount.isSignedIn) c.youtubeMusic.library().filter { it.kind == CollectionType.PLAYLIST } else emptyList()
     }
+    val (accountPlaylists, _, refreshAccount) = rememberRefreshableLoad("home-account", signedIn != null, fresh = accountBlock, block = accountBlock)
     // Mood chips come from YouTube Music itself (Senang, Bersantai, Fokus, ...).
     val moods = (home.value as? Load.Ok)?.data?.moods.orEmpty()
     val chipKeys = listOf(FOR_YOU) + moods.map { it.title }
@@ -131,6 +134,13 @@ fun HomeScreen(player: PlayerController, nav: NavHostController) {
     // Play a whole collection straight from Home (local lists instantly, others after loading).
     val playRef: (CollectionRef) -> Unit = { ref -> playCollection(context, player, ref, scope) }
 
+    // Pull down to load a fresh Home (and your YouTube Music playlists).
+    PullRefresh(onRefresh = {
+        kotlinx.coroutines.coroutineScope {
+            launch { refreshHome() }
+            launch { refreshAccount() }
+        }
+    }) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChromePadding)) {
         item(key = "header") {
             Header(
@@ -138,6 +148,7 @@ fun HomeScreen(player: PlayerController, nav: NavHostController) {
                 onAccount = { nav.navigate("settings") },
                 onSearch = { nav.goToTab("search") },
                 onLiked = { nav.openCollection(LikedRef) },
+                onTogether = { nav.navigate("together") },
             )
         }
         item(key = "moods") {
@@ -193,6 +204,7 @@ fun HomeScreen(player: PlayerController, nav: NavHostController) {
             is Load.Err -> item(key = "error") { ErrorBox(h.message, retry) }
             is Load.Ok -> items(h.data.sections.filter { it !== hero }, key = { it.title }) { s -> HomeSectionView(s, player, nav) }
         }
+    }
     }
 }
 
@@ -261,11 +273,16 @@ private fun MoodSections(mood: Mood, player: PlayerController, nav: NavHostContr
  * greeting ("Hai, <name>"), like the reference design.
  */
 @Composable
-private fun Header(name: String?, photo: String?, onAccount: () -> Unit, onSearch: () -> Unit, onLiked: () -> Unit) {
+private fun Header(
+    name: String?, photo: String?, onAccount: () -> Unit, onSearch: () -> Unit, onLiked: () -> Unit, onTogether: () -> Unit,
+) {
     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = Dim.ScreenPad, end = Dim.ScreenPad, top = 14.dp, bottom = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Avatar(name, photo, onAccount)
             Spacer(Modifier.weight(1f))
+            // "Dengar bersama" (blue while a session is on).
+            TogetherButton(onTogether)
+            Spacer(Modifier.width(10.dp))
             RoundIconButton(Icons.Default.Search, tr("Cari", "Search"), onSearch)
             Spacer(Modifier.width(10.dp))
             RoundIconButton(Icons.Default.FavoriteBorder, tr("Lagu yang Disukai", "Liked Songs"), onLiked)
