@@ -50,10 +50,7 @@ import androidx.compose.runtime.getValue
 import dev.spooteer.container
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.layout.Arrangement
@@ -177,54 +174,22 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabDirection(): In
 
 private val enter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
     if (isTabSwitch()) {
-        // Tabs slide in from the side you swiped (or tapped) toward.
+        // Tabs slide in from the side the navbar capsule moved toward; starts at once (no delay)
+        // and is short, so a tab change feels immediate.
         val dir = tabDirection()
-        fadeIn(tween(220, delayMillis = 40, easing = LinearOutSlowInEasing)) +
-            slideInHorizontally(tween(IN_MS, easing = Emphasized)) { it * dir / 5 }
+        fadeIn(tween(180, easing = LinearOutSlowInEasing)) +
+            slideInHorizontally(tween(260, easing = Emphasized)) { it * dir / 6 }
     } else fadeIn(tween(220, delayMillis = 50, easing = LinearOutSlowInEasing)) +
         slideInHorizontally(tween(IN_MS, easing = Emphasized)) { it / 10 }
 }
 private val exit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
     if (isTabSwitch()) {
         val dir = tabDirection()
-        fadeOut(tween(OUT_MS, easing = FastOutLinearInEasing)) +
-            slideOutHorizontally(tween(220, easing = EmphasizedAccelerate)) { -it * dir / 6 }
+        fadeOut(tween(120, easing = FastOutLinearInEasing)) +
+            slideOutHorizontally(tween(180, easing = EmphasizedAccelerate)) { -it * dir / 8 }
     } else fadeOut(tween(OUT_MS, easing = FastOutLinearInEasing))
 }
 
-/**
- * Swipe left/right anywhere on a tab's main screen to go to the next/previous tab.
- * Watches touches last (after the screen): if a row, pager, slider or list used the swipe,
- * nothing happens, so carousels and scrolling keep working as before.
- */
-private fun Modifier.tabSwipe(enabled: () -> Boolean, onSwipe: (Int) -> Unit): Modifier = pointerInput(Unit) {
-    val minDistance = 72.dp.toPx()
-    awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
-        if (!enabled()) return@awaitEachGesture
-        val velocity = VelocityTracker()
-        velocity.addPosition(down.uptimeMillis, down.position)
-        var dx = 0f
-        var dy = 0f
-        var usedByChild = false
-        while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Final)
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (change.isConsumed) usedByChild = true
-            if (!change.pressed) break
-            dx += change.position.x - change.previousPosition.x
-            dy += change.position.y - change.previousPosition.y
-            velocity.addPosition(change.uptimeMillis, change.position)
-            if (event.changes.size > 1) usedByChild = true // pinch etc.
-        }
-        if (usedByChild) return@awaitEachGesture
-        val vx = velocity.calculateVelocity().x
-        val horizontal = kotlin.math.abs(dx) > kotlin.math.abs(dy) * 2f
-        if (horizontal && (kotlin.math.abs(dx) > minDistance || (kotlin.math.abs(vx) > 1200f && kotlin.math.abs(dx) > minDistance / 3))) {
-            onSwipe(if (dx < 0) 1 else -1)
-        }
-    }
-}
 private val popEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
     fadeIn(tween(220, delayMillis = 50, easing = LinearOutSlowInEasing)) +
         slideInHorizontally(tween(IN_MS, easing = Emphasized)) { -it / 16 }
@@ -350,12 +315,7 @@ fun SpooteerRoot(player: PlayerController) {
         )
         NavHost(
             nav, startDestination = Tab.HOME.route,
-            modifier = Modifier.fillMaxSize().then(underSheet).tabSwipe(
-                enabled = { !nowPlayingOpen && nav.currentDestination?.route in tabRoutes },
-            ) { dir ->
-                val current = Tab.entries.firstOrNull { it.route == nav.currentDestination?.route } ?: return@tabSwipe
-                Tab.entries.getOrNull(current.ordinal + dir)?.let { nav.selectTab(it, current) }
-            },
+            modifier = Modifier.fillMaxSize().then(underSheet),
             enterTransition = enter, exitTransition = exit, popEnterTransition = popEnter, popExitTransition = popExit,
         ) {
             composable(Tab.HOME.route) { HomeScreen(player, nav) }
@@ -499,38 +459,81 @@ private fun NavHostController.selectTab(tab: Tab, current: Tab) {
     }
 }
 
+/** Top of the blue capsule (and of each tab's icon) inside the 70 dp bar. */
+private val PillTop = 10.dp
+
 @Composable
 private fun BottomBar(nav: NavHostController) {
     val current = currentTab(nav)
-    // Floating dark pill; each tab = icon with its name underneath. The active icon sits in an
-    // accent capsule that grows in sideways (drawn, so it never re-lays out the bar).
+    val currentNow by rememberUpdatedState(current)
+    val tabs = Tab.entries
+    val scope = rememberCoroutineScope()
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    // One blue capsule for the whole bar, at a position measured in tabs (0..3). Tapping a tab
+    // slides it there; dragging along the bar moves it with your finger and the tab under it
+    // opens when you let go. Drawn, not laid out, so moving it costs one redraw per frame.
+    val pos = remember { Animatable(current.ordinal.toFloat()) }
+    var dragging by remember { mutableStateOf(false) }
+    var tabWidthPx by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(current) {
+        if (!dragging) pos.animateTo(current.ordinal.toFloat(), spring(dampingRatio = 0.8f, stiffness = 600f))
+    }
+    // The tab under the capsule lights up as soon as the capsule passes halfway.
+    val highlighted by remember { derivedStateOf { kotlin.math.round(pos.value).toInt().coerceIn(0, tabs.lastIndex) } }
+    LaunchedEffect(highlighted) {
+        if (dragging) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+    }
+    fun settle() {
+        dragging = false
+        val target = tabs[kotlin.math.round(pos.value).toInt().coerceIn(0, tabs.lastIndex)]
+        scope.launch { pos.animateTo(target.ordinal.toFloat(), spring(dampingRatio = 0.8f, stiffness = 600f)) }
+        if (target != currentNow) nav.selectTab(target, currentNow)
+    }
+    val accent = Sp.Accent
     Row(
         Modifier.padding(horizontal = 18.dp).fillMaxWidth().height(70.dp).clip(RoundedCornerShape(35.dp))
-            .background(Sp.Elevated.copy(alpha = 0.97f)).padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .background(Sp.Elevated.copy(alpha = 0.97f)).padding(horizontal = 6.dp)
+            .onSizeChanged { tabWidthPx = (it.width / tabs.size.toFloat()).coerceAtLeast(1f) }
+            .drawBehind {
+                val h = 30.dp.toPx()
+                // A little wider while between two tabs, like a drop of water moving.
+                val between = kotlin.math.abs(pos.value - kotlin.math.round(pos.value))
+                val w = 56.dp.toPx() * (1f + between * 0.45f)
+                val cx = (pos.value + 0.5f) * tabWidthPx
+                drawRoundRect(accent, topLeft = Offset(cx - w / 2, PillTop.toPx()), size = Size(w, h), cornerRadius = CornerRadius(h / 2))
+            }
+            .pointerInput(Unit) {
+                var startPos = 0f
+                var startX = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { o ->
+                        dragging = true
+                        scope.launch { pos.stop() }
+                        startPos = pos.value
+                        startX = o.x
+                    },
+                    onDragEnd = { settle() },
+                    onDragCancel = { settle() },
+                ) { change, _ ->
+                    change.consume()
+                    val p = (startPos + (change.position.x - startX) / tabWidthPx).coerceIn(-0.15f, tabs.lastIndex + 0.15f)
+                    scope.launch { pos.snapTo(p) }
+                }
+            },
+        verticalAlignment = Alignment.Top,
     ) {
-        Tab.entries.forEach { tab ->
-            val selected = tab == current
-            // Colours fade; the capsule grows in with a soft spring. All read while drawing (no relayout).
-            val pill = animateColorAsState(if (selected) Sp.Accent else Color.Transparent, tween(260, easing = LinearOutSlowInEasing), label = "pill")
-            val tint by animateColorAsState(if (selected) Sp.OnAccent else Sp.TextMuted, tween(260, easing = LinearOutSlowInEasing), label = "tint")
-            val labelColor = animateColorAsState(if (selected) Sp.Text else Sp.TextMuted, tween(260, easing = LinearOutSlowInEasing), label = "label")
-            val grow = animateFloatAsState(if (selected) 1f else 0.45f, spring(dampingRatio = 0.7f, stiffness = 520f), label = "grow")
+        tabs.forEach { tab ->
+            val selected = tab.ordinal == highlighted
+            val tint by animateColorAsState(if (selected) Sp.OnAccent else Sp.TextMuted, tween(140), label = "tint")
+            val labelColor = animateColorAsState(if (selected) Sp.Text else Sp.TextMuted, tween(140), label = "label")
             Column(
                 Modifier.weight(1f).fillMaxHeight().clickable(
                     interactionSource = remember { MutableInteractionSource() }, indication = null,
-                ) { nav.selectTab(tab, current) },
+                ) { nav.selectTab(tab, current) }.padding(top = PillTop),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
             ) {
                 Box(
-                    Modifier.size(width = 56.dp, height = 30.dp).drawBehind {
-                        val w = size.width * grow.value
-                        drawRoundRect(
-                            pill.value, topLeft = Offset((size.width - w) / 2, 0f), size = Size(w, size.height),
-                            cornerRadius = CornerRadius(size.height / 2),
-                        )
-                    },
+                    Modifier.size(width = 56.dp, height = 30.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     val icon = when (tab) {
