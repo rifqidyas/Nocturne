@@ -174,20 +174,16 @@ private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabDirection(): In
 
 private val enter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
     if (isTabSwitch()) {
-        // Tabs slide in from the side the navbar capsule moved toward; starts at once (no delay)
-        // and is short, so a tab change feels immediate.
+        // Tab change: a quick crossfade with only a hint of sideways movement (toward the new tab).
         val dir = tabDirection()
-        fadeIn(tween(180, easing = LinearOutSlowInEasing)) +
-            slideInHorizontally(tween(260, easing = Emphasized)) { it * dir / 6 }
+        fadeIn(tween(160, easing = LinearOutSlowInEasing)) +
+            slideInHorizontally(tween(200, easing = Emphasized)) { it * dir / 24 }
     } else fadeIn(tween(220, delayMillis = 50, easing = LinearOutSlowInEasing)) +
         slideInHorizontally(tween(IN_MS, easing = Emphasized)) { it / 10 }
 }
 private val exit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
-    if (isTabSwitch()) {
-        val dir = tabDirection()
-        fadeOut(tween(120, easing = FastOutLinearInEasing)) +
-            slideOutHorizontally(tween(180, easing = EmphasizedAccelerate)) { -it * dir / 8 }
-    } else fadeOut(tween(OUT_MS, easing = FastOutLinearInEasing))
+    if (isTabSwitch()) fadeOut(tween(100, easing = FastOutLinearInEasing))
+    else fadeOut(tween(OUT_MS, easing = FastOutLinearInEasing))
 }
 
 private val popEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
@@ -467,27 +463,12 @@ private fun BottomBar(nav: NavHostController) {
     val current = currentTab(nav)
     val currentNow by rememberUpdatedState(current)
     val tabs = Tab.entries
-    val scope = rememberCoroutineScope()
-    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    // One blue capsule for the whole bar, at a position measured in tabs (0..3). Tapping a tab
-    // slides it there; dragging along the bar moves it with your finger and the tab under it
-    // opens when you let go. Drawn, not laid out, so moving it costs one redraw per frame.
+    // One blue capsule for the whole bar, at a position measured in tabs (0..3); it simply
+    // glides to the open tab (short, no bounce). Drawn, not laid out: one redraw per frame.
     val pos = remember { Animatable(current.ordinal.toFloat()) }
-    var dragging by remember { mutableStateOf(false) }
     var tabWidthPx by remember { mutableFloatStateOf(1f) }
     LaunchedEffect(current) {
-        if (!dragging) pos.animateTo(current.ordinal.toFloat(), spring(dampingRatio = 0.8f, stiffness = 600f))
-    }
-    // The tab under the capsule lights up as soon as the capsule passes halfway.
-    val highlighted by remember { derivedStateOf { kotlin.math.round(pos.value).toInt().coerceIn(0, tabs.lastIndex) } }
-    LaunchedEffect(highlighted) {
-        if (dragging) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-    }
-    fun settle() {
-        dragging = false
-        val target = tabs[kotlin.math.round(pos.value).toInt().coerceIn(0, tabs.lastIndex)]
-        scope.launch { pos.animateTo(target.ordinal.toFloat(), spring(dampingRatio = 0.8f, stiffness = 600f)) }
-        if (target != currentNow) nav.selectTab(target, currentNow)
+        pos.animateTo(current.ordinal.toFloat(), tween(200, easing = FastOutSlowInEasing))
     }
     val accent = Sp.Accent
     Row(
@@ -496,34 +477,34 @@ private fun BottomBar(nav: NavHostController) {
             .onSizeChanged { tabWidthPx = (it.width / tabs.size.toFloat()).coerceAtLeast(1f) }
             .drawBehind {
                 val h = 30.dp.toPx()
-                // A little wider while between two tabs, like a drop of water moving.
-                val between = kotlin.math.abs(pos.value - kotlin.math.round(pos.value))
-                val w = 56.dp.toPx() * (1f + between * 0.45f)
+                val w = 56.dp.toPx()
                 val cx = (pos.value + 0.5f) * tabWidthPx
                 drawRoundRect(accent, topLeft = Offset(cx - w / 2, PillTop.toPx()), size = Size(w, h), cornerRadius = CornerRadius(h / 2))
             }
+            // Swipe on the bar like turning a page: swipe right = the tab on the left,
+            // swipe left = the tab on the right, one tab per swipe.
             .pointerInput(Unit) {
-                var startPos = 0f
-                var startX = 0f
+                val minDistance = 24.dp.toPx()
+                var dx = 0f
                 detectHorizontalDragGestures(
-                    onDragStart = { o ->
-                        dragging = true
-                        scope.launch { pos.stop() }
-                        startPos = pos.value
-                        startX = o.x
+                    onDragStart = { dx = 0f },
+                    onDragEnd = {
+                        val step = when {
+                            dx > minDistance -> -1
+                            dx < -minDistance -> 1
+                            else -> 0
+                        }
+                        tabs.getOrNull(currentNow.ordinal + step)?.takeIf { step != 0 }?.let { nav.selectTab(it, currentNow) }
                     },
-                    onDragEnd = { settle() },
-                    onDragCancel = { settle() },
-                ) { change, _ ->
+                ) { change, amount ->
                     change.consume()
-                    val p = (startPos + (change.position.x - startX) / tabWidthPx).coerceIn(-0.15f, tabs.lastIndex + 0.15f)
-                    scope.launch { pos.snapTo(p) }
+                    dx += amount
                 }
             },
         verticalAlignment = Alignment.Top,
     ) {
         tabs.forEach { tab ->
-            val selected = tab.ordinal == highlighted
+            val selected = tab == current
             val tint by animateColorAsState(if (selected) Sp.OnAccent else Sp.TextMuted, tween(140), label = "tint")
             val labelColor = animateColorAsState(if (selected) Sp.Text else Sp.TextMuted, tween(140), label = "label")
             Column(
