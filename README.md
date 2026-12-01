@@ -47,19 +47,8 @@ Yang dibutuhkan: JDK 17 atau lebih baru (misalnya JBR bawaan Android Studio) dan
 ./gradlew assembleRelease      # Windows: gradlew.bat assembleRelease
 ```
 
-Hasil build ada di `app/build/outputs/apk/release/`. Tanpa kunci rilis sendiri, APK otomatis
-ditandatangani dengan kunci debug. APK itu bisa dipasang, tapi tidak bisa memperbarui APK resmi.
-
-### Menandatangani dengan kunci sendiri
-
-Buat file `keystore.properties` di root proyek. File ini sudah di-ignore oleh git, jadi jangan pernah di-commit:
-
-```properties
-storeFile=/path/ke/kunci-rilis.jks
-storePassword=...
-keyAlias=...
-keyPassword=...
-```
+Hasil build ada di `app/build/outputs/apk/release/`. APK hasil build sendiri bisa dipasang,
+tapi tidak bisa memperbarui APK resmi.
 
 ### Tes
 
