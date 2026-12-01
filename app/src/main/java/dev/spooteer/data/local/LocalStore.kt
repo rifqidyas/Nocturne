@@ -73,10 +73,22 @@ data class LocalState(
     val recognized: List<dev.spooteer.data.recognize.RecognizedSong> = emptyList(),
     /** Every play with its time, newest first; entries older than 2 days are dropped. */
     val playHistory: List<HistoryEntry> = emptyList(),
+    /** Playlists / albums downloaded with "Unduh semua", in the order they were downloaded. */
+    val downloadGroups: List<DownloadGroup> = emptyList(),
+    /** Long-term listening taste (not limited to 2 days like the history): drives Home's "Untukmu". */
+    val plays: Map<String, PlayStat> = emptyMap(),
 )
 
 @Serializable
 data class HistoryEntry(val track: Track, val playedAt: Long)
+
+/** A downloaded playlist or album: its songs are listed under its name in Unduhan. */
+@Serializable
+data class DownloadGroup(val id: String, val title: String, val trackIds: List<String>)
+
+/** How often and how recently a song was played. */
+@Serializable
+data class PlayStat(val track: Track, val count: Int, val lastAt: Long)
 
 /**
  * Tiny JSON-file store. Small enough that a database (Room) would only add
@@ -257,10 +269,24 @@ class LocalStore(context: Context) {
     /** Records a play; the same song played again within a minute isn't listed twice. */
     fun addHistory(track: Track, now: Long = System.currentTimeMillis()) = update { s ->
         val recent = s.playHistory.firstOrNull()
-        val list = if (recent != null && recent.track.id == track.id && now - recent.playedAt < 60_000) s.playHistory
-        else listOf(HistoryEntry(track, now)) + s.playHistory
-        s.copy(playHistory = list.filter { now - it.playedAt < HISTORY_KEEP_MS }.take(500))
+        val repeat = recent != null && recent.track.id == track.id && now - recent.playedAt < 60_000
+        val list = if (repeat) s.playHistory else listOf(HistoryEntry(track, now)) + s.playHistory
+        s.copy(
+            playHistory = list.filter { now - it.playedAt < HISTORY_KEEP_MS }.take(500),
+            plays = if (repeat || track.video) s.plays else countPlay(s.plays, track, now),
+        )
     }
+
+    // ---- Downloads grouped by playlist ----------------------------------------------------
+
+    /** "Unduh semua" on a playlist/album: its songs are listed under its name (re-downloads add new songs). */
+    fun addDownloadGroup(id: String, title: String, trackIds: List<String>) = update { s ->
+        val old = s.downloadGroups.firstOrNull { it.id == id }
+        val group = DownloadGroup(id, title, ((old?.trackIds ?: emptyList()) + trackIds).distinct())
+        s.copy(downloadGroups = if (old == null) s.downloadGroups + group else s.downloadGroups.map { if (it.id == id) group else it })
+    }
+
+    fun clearDownloadGroups() = update { s -> s.copy(downloadGroups = emptyList()) }
 
     /** The last 2 days (older entries are hidden right away and removed on the next write). */
     fun history(now: Long = System.currentTimeMillis()): List<HistoryEntry> =
@@ -288,5 +314,16 @@ class LocalStore(context: Context) {
         const val SOURCE_WAVE = "Wave"
         /** Play history is kept for 2 days. */
         const val HISTORY_KEEP_MS = 2 * 24 * 60 * 60 * 1000L
+
+        /** Songs remembered for the taste profile (the least played / oldest are dropped). */
+        const val MAX_PLAYS = 400
+
+        fun countPlay(plays: Map<String, PlayStat>, track: Track, now: Long): Map<String, PlayStat> {
+            val old = plays[track.id]
+            val next = plays + (track.id to PlayStat(track, (old?.count ?: 0) + 1, now))
+            if (next.size <= MAX_PLAYS) return next
+            // Keep the songs that still say most about your taste.
+            return next.entries.sortedByDescending { Taste.weight(it.value, now) }.take(MAX_PLAYS).associate { it.key to it.value }
+        }
     }
 }

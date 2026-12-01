@@ -36,9 +36,11 @@ class DownloadCenter(
     databaseProvider: DatabaseProvider,
 ) {
     val manager: DownloadManager = DownloadManager(
-        context, databaseProvider, c.downloadCache, c.resolvingDataSource, Executors.newFixedThreadPool(2),
+        context, databaseProvider, c.downloadCache, c.resolvingDataSource, Executors.newFixedThreadPool(PARALLEL),
     ).apply {
-        maxParallelDownloads = 2
+        // Each song now downloads at full line speed (see StreamResolver.fullSpeed); a few at
+        // once also hide the second or two each song spends finding its stream.
+        maxParallelDownloads = PARALLEL
         // Default: download on any network. Set to NETWORK_UNMETERED for Wi-Fi only.
         requirements = Requirements(Requirements.NETWORK)
     }
@@ -97,7 +99,9 @@ class DownloadCenter(
     /** Cache key of a finished download, so the player reads exactly that audio offline. */
     fun keyFor(id: String): String? = keys[id]?.takeIf { isDownloaded(id) }
 
-    fun download(tracks: List<Track>) {
+    /** [group]: the playlist/album downloaded with "Unduh semua"; its songs are listed under its name. */
+    fun download(tracks: List<Track>, group: dev.spooteer.data.model.CollectionRef? = null) {
+        if (group != null && tracks.isNotEmpty()) c.store.addDownloadGroup(group.id, group.title, tracks.map { it.id })
         tracks.filter { _states.value[it.id] == null || _states.value[it.id] == DlState.FAILED }.forEach(::enqueue)
     }
 
@@ -155,8 +159,10 @@ class DownloadCenter(
     fun remove(id: String) =
         DownloadService.sendRemoveDownload(context, SpooteerDownloadService::class.java, id, false)
 
-    fun removeAll() =
+    fun removeAll() {
+        c.store.clearDownloadGroups()
         DownloadService.sendRemoveAllDownloads(context, SpooteerDownloadService::class.java, false)
+    }
 
     /** Polled by the UI only while a download screen is visible. */
     fun refreshProgress() {
@@ -164,6 +170,11 @@ class DownloadCenter(
     }
 
     fun usedBytes(): Long = runCatching { c.downloadCache.cacheSpace }.getOrDefault(0L)
+
+    companion object {
+        /** Songs downloading at the same time. */
+        const val PARALLEL = 4
+    }
 
     private fun Int.toDl() = when (this) {
         Download.STATE_QUEUED, Download.STATE_RESTARTING, Download.STATE_STOPPED -> DlState.QUEUED

@@ -117,6 +117,10 @@ fun HomeScreen(player: PlayerController, nav: NavHostController) {
     val (home, retry, refreshHome) = rememberRefreshableLoad(
         "home", Lang.youtubeCode, signedIn != null, fresh = { c.youtubeMusic.homeFeed(fresh = true) },
     ) { c.youtubeMusic.homeFeed() }
+    // "Untukmu" from what you listen to (null until you've played/liked a few songs: YouTube Music's Home then).
+    val (forYou, _, refreshForYou) = rememberRefreshableLoad(
+        "for-you", Lang.youtubeCode, fresh = { c.recommender.forYou(Lang.youtubeCode, fresh = true) },
+    ) { c.recommender.forYou(Lang.youtubeCode) }
     // Signed in to YouTube Music: your playlists there also appear under "Koleksimu".
     val accountBlock: suspend () -> List<CollectionRef> = {
         if (c.ytmAccount.isSignedIn) c.youtubeMusic.library().filter { it.kind == CollectionType.PLAYLIST } else emptyList()
@@ -138,6 +142,7 @@ fun HomeScreen(player: PlayerController, nav: NavHostController) {
     PullRefresh(onRefresh = {
         kotlinx.coroutines.coroutineScope {
             launch { refreshHome() }
+            launch { refreshForYou() }
             launch { refreshAccount() }
         }
     }) {
@@ -162,7 +167,9 @@ fun HomeScreen(player: PlayerController, nav: NavHostController) {
         }
 
         // ---- "Untukmu" -------------------------------------------------------
-        val sections = (home.value as? Load.Ok)?.data?.sections.orEmpty()
+        val personal = (forYou.value as? Load.Ok)?.data
+        val forYouLoading = forYou.value is Load.Loading
+        val sections = personal?.sections ?: if (forYouLoading) emptyList() else (home.value as? Load.Ok)?.data?.sections.orEmpty()
         val hero = sections.firstOrNull { it.items.isNotEmpty() }
         if (hero != null) item(key = "hero") {
             SectionTitle(hero.title.ifBlank { tr("Pilihan untukmu", "Picked for you") }, Modifier.padding(top = 22.dp, bottom = 14.dp))
@@ -199,7 +206,9 @@ fun HomeScreen(player: PlayerController, nav: NavHostController) {
         (accountPlaylists.value as? Load.Ok)?.data?.takeIf { it.isNotEmpty() }?.let { lists ->
             item(key = "account") { Carousel(tr("Playlist YouTube Music kamu", "Your YouTube Music playlists"), lists) { nav.openCollection(it) } }
         }
-        when (val h = home.value) {
+        if (personal != null) items(personal.sections.filter { it !== hero }, key = { "fy-${it.title}" }) { s -> HomeSectionView(s, player, nav) }
+        else if (forYouLoading) item(key = "loading") { LoadingBox() }
+        else when (val h = home.value) {
             Load.Loading -> item(key = "loading") { LoadingBox() }
             is Load.Err -> item(key = "error") { ErrorBox(h.message, retry) }
             is Load.Ok -> items(h.data.sections.filter { it !== hero }, key = { it.title }) { s -> HomeSectionView(s, player, nav) }
@@ -395,7 +404,7 @@ fun playCollection(context: android.content.Context, player: PlayerController, r
     val s = c.store.state.value
     val local = when {
         ref.kind == CollectionType.LIKED -> s.liked
-        ref.kind == CollectionType.DOWNLOADS -> s.downloaded.values.toList()
+        ref.kind == CollectionType.DOWNLOADS -> downloadSectionsOf(s).flatMap { it.tracks }.distinctBy { it.id }
         ref.id.startsWith(CollectionRef.LOCAL_PLAYLIST) -> s.playlists.firstOrNull { CollectionRef.LOCAL_PLAYLIST + it.id == ref.id }?.tracks
         else -> null
     }

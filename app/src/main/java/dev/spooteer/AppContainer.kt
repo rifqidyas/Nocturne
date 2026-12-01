@@ -73,6 +73,11 @@ class AppContainer(private val context: Context) {
         )
     }
 
+    /** Home's "Untukmu" from your own listening (artists and songs you play most). */
+    val recommender by lazy {
+        dev.spooteer.data.ytmusic.Recommender(youtubeMusic, { store.state.value }, ::videoIdOf, File(context.cacheDir, "home/for_you.json"))
+    }
+
     /** Older / low-memory phone: lite mode is on by default there (the user can still switch it). */
     val lowEndDevice: Boolean by lazy {
         val am = context.getSystemService(android.app.ActivityManager::class.java)

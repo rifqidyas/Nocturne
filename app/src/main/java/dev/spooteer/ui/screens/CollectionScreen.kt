@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -95,9 +96,12 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
             else -> c.youtubeMusic.collection(ref)
         }
     }
+    // Unduhan: one list per downloaded playlist, under its name, in download order.
+    val downloadSections = if (ref.kind != CollectionType.DOWNLOADS) null
+    else remember(local.downloaded, local.downloadGroups, local.playlists, local.liked) { downloadSectionsOf(local) }
     val detail: Load<CollectionDetail> = when {
         ref.kind == CollectionType.LIKED -> Load.Ok(CollectionDetail(ref, "", local.liked))
-        ref.kind == CollectionType.DOWNLOADS -> Load.Ok(CollectionDetail(ref, "", local.downloaded.values.toList()))
+        downloadSections != null -> Load.Ok(CollectionDetail(ref, "", downloadSections.flatMap { it.tracks }.distinctBy { it.id }))
         ref.id.startsWith(CollectionRef.LOCAL_PLAYLIST) -> {
             val p = local.playlists.firstOrNull { CollectionRef.LOCAL_PLAYLIST + it.id == ref.id }
             if (p == null) Load.Err(tr("Playlist sudah dihapus", "Playlist was deleted"))
@@ -205,7 +209,9 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
                         val allDone = tracks.isNotEmpty() && tracks.all { dl[it.id] == DlState.DONE }
                         IconButton(onClick = {
                             if (tracks.isEmpty()) return@IconButton
-                            c.downloads.download(tracks)
+                            // Remembered by playlist: Unduhan lists these songs under its name.
+                            val title = localPlaylist?.name ?: (detail as? Load.Ok)?.data?.ref?.title ?: ref.title
+                            c.downloads.download(tracks, ref.copy(title = title))
                             Toast.makeText(context, tr("Mengunduh ${tracks.size} lagu ke dalam aplikasi", "Downloading ${tracks.size} songs into the app"), Toast.LENGTH_SHORT).show()
                         }) {
                             Icon(if (allDone) Icons.Default.DownloadForOffline else Icons.Outlined.DownloadForOffline,
@@ -247,6 +253,17 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
                     })
                 }
                 val isAlbum = ref.kind == CollectionType.ALBUM
+                if (downloadSections != null) {
+                    downloadSections.forEachIndexed { n, sec ->
+                        item(key = "sec-${sec.id}", contentType = "section") { DownloadSectionHeader(sec.title, sec.tracks.size, first = n == 0) }
+                        itemsIndexed(sec.tracks, key = { i, t -> "${sec.id}-$i-${t.id}" }, contentType = { _, _ -> "track" }) { _, t ->
+                            // Plays all downloads in the order shown, starting at this song.
+                            TrackRow(t, ui.track?.id == t.id, dl[t.id], onClick = { player.play(tracks, tracks.indexOfFirst { it.id == t.id }.coerceAtLeast(0)) },
+                                actions = trackActions(context, player, t, dl[t.id], place = TrackPlace.Downloads) { nav.openCollection(it) },
+                                unavailable = t.id in local.unavailable)
+                        }
+                    }
+                } else
                 itemsIndexed(tracks, key = { i, t -> "$i-${t.id}" }, contentType = { _, _ -> "track" }) { i, t ->
                     TrackRow(t, ui.track?.id == t.id, dl[t.id], onClick = { player.play(tracks, i) },
                         actions = trackActions(
@@ -341,6 +358,25 @@ private fun MatchStatus(
                 style = MaterialTheme.typography.bodySmall, color = Sp.TextDim,
             )
         }
+    }
+}
+
+/** Unduhan grouped by playlist (also used by the play button on Home). */
+fun downloadSectionsOf(s: dev.spooteer.data.local.LocalState) =
+    dev.spooteer.data.local.Taste.downloadSections(s, LikedRef.id, LikedRef.title, tr("Lagu lainnya", "Other songs"))
+
+/** Name of a downloaded playlist above its songs in Unduhan. */
+@Composable
+private fun DownloadSectionHeader(title: String, count: Int, first: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = Dim.ScreenPad, end = Dim.ScreenPad, top = if (first) 8.dp else 22.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(width = 4.dp, height = 18.dp).clip(RoundedCornerShape(2.dp)).background(Sp.Accent))
+        Spacer(Modifier.width(10.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(10.dp))
+        Text(tr("$count lagu", "$count songs"), style = MaterialTheme.typography.bodySmall, color = Sp.TextDim)
     }
 }
 

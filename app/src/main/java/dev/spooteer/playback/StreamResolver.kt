@@ -26,7 +26,7 @@ class StreamResolver(private val c: AppContainer) {
         val trackId = uri.lastPathSegment ?: throw IOException("Bad track uri $uri")
         val hq = uri.getQueryParameter("q") != "std"
         val video = uri.getQueryParameter("part") == PART_VIDEO
-        return spec.withUri(Uri.parse(resolve(trackId, hq, video, uri.getQueryParameter(VIDEO_ID)).url))
+        return fullSpeed(spec.withUri(Uri.parse(resolve(trackId, hq, video, uri.getQueryParameter(VIDEO_ID)).url)))
     }
 
     private val locks = ConcurrentHashMap<String, Any>()
@@ -80,6 +80,22 @@ class StreamResolver(private val c: AppContainer) {
 
         /** Query parameter: the YouTube video a Spotify song plays (same as in its cache key). */
         const val VIDEO_ID = "v"
+
+        /**
+         * YouTube throttles a stream fetched without a Range header to about playback
+         * speed (measured: ~31 KB/s), but serves any ranged request at full line speed
+         * (~5.8 MB/s on the same connection). Media3 sends no Range header for a read
+         * from the start, so add "bytes=0-" there. Reads from a later position already
+         * carry their own range.
+         */
+        fun fullSpeed(spec: DataSpec): DataSpec =
+            if (needsRange(spec.position, spec.length, spec.httpRequestHeaders.keys)) spec.withAdditionalHeaders(mapOf("Range" to "bytes=0-"))
+            else spec
+
+        /** True when Media3 would send no Range header (read from the start, length unknown). */
+        fun needsRange(position: Long, length: Long, headers: Set<String>): Boolean =
+            position == 0L && length == androidx.media3.common.C.LENGTH_UNSET.toLong() &&
+                headers.none { it.equals("Range", ignoreCase = true) }
 
         fun uriFor(trackId: String, hq: Boolean, withVideo: Boolean = false, videoId: String? = null): Uri = Uri.Builder()
             .scheme(SCHEME).authority("track").appendPath(trackId)
