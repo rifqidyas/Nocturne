@@ -43,6 +43,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -221,6 +222,9 @@ fun SettingsScreen(nav: NavHostController) {
                 tr("Korea, Jepang, dan China", "Korean, Japanese and Chinese"),
                 settings.romanizeLyrics,
             ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(romanizeLyrics = on)) } }
+
+            Section(tr("HP", "Phone"))
+            LinkSettings()
 
             Section(tr("Penyimpanan", "Storage"))
             Text(
@@ -436,4 +440,25 @@ private fun UpdateAlert(
         },
         dismissButton = { dismiss?.let { (label, action) -> TextButton(onClick = action) { Text(label, color = Sp.TextDim) } } },
     )
+}
+
+/** "HP": connect a phone (QR code) and the phones connected now. */
+@Composable
+private fun LinkSettings() {
+    val link = androidx.compose.ui.platform.LocalContext.current.container.link
+    val peers by link.peers.collectAsStateWithLifecycle()
+    var pairing by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(tr("Hubungkan HP", "Connect a phone"))
+            val connected = peers.filter { it.connected }
+            Text(
+                if (connected.isEmpty()) tr("Kendalikan laptop dari HP dan pindahkan lagu antar perangkat", "Control this laptop from your phone and move songs between them")
+                else tr("Terhubung: ", "Connected: ") + connected.joinToString { it.name + " (" + dev.spooteer.ui.desktop.viaLabel(it.via) + ")" },
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        dev.spooteer.ui.desktop.DkButton(tr("Tampilkan kode QR", "Show QR code"), { pairing = true }, icon = androidx.compose.material.icons.Icons.Default.QrCode2)
+    }
+    if (pairing) dev.spooteer.ui.desktop.PairDialog { pairing = false }
 }

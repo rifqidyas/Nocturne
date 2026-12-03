@@ -413,6 +413,7 @@ fun NowPlayingScreen(
                         else -> Icon(Icons.Outlined.DownloadForOffline, tr("Unduh", "Download"), tint = Sp.TextDim)
                     }
                 }
+                LinkDevicesButton(round = false)
                 IconButton(onClick = { showQueue = !showQueue }) {
                     Icon(Icons.AutoMirrored.Filled.QueueMusic, tr("Antrean", "Queue"), tint = if (showQueue) Sp.Accent else Sp.TextDim)
                 }

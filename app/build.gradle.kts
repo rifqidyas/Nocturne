@@ -77,6 +77,10 @@ kotlin {
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
+    // "Hubungkan laptop": scans the QR code shown by Nocturne on Windows (camera + ZXing, no Google services).
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0") { isTransitive = false }
+    implementation("com.google.zxing:core:3.5.3")
+
     // Compose UI
     val composeBom = platform("androidx.compose:compose-bom:2025.10.01")
     implementation(composeBom)

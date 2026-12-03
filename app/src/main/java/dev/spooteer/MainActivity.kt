@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         player = PlayerController(this).also { it.connect() }
+        container.link.attach(player)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -46,7 +47,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        container.link.setForeground(true)
+    }
+
+    override fun onStop() {
+        container.link.setForeground(false)
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        container.link.detach()
         player.release()
         super.onDestroy()
     }

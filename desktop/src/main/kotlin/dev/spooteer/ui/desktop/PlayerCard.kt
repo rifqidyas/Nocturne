@@ -116,6 +116,7 @@ fun PlayerCard(
                 DkIconButton(Icons.AutoMirrored.Filled.PlaylistAdd, tr("Tambah ke playlist", "Add to playlist"),
                     { context.container.playlistPicker.value = listOf(track) }, size = 32.dp, iconSize = 19.dp)
                 DkIconButton(Icons.AutoMirrored.Filled.QueueMusic, tr("Antrean", "Queue"), onQueue, size = 32.dp, iconSize = 19.dp)
+                DevicesButton(player)
                 DkIconButton(Icons.Default.PictureInPictureAlt, tr("Mini player", "Mini player"), onMiniPlayer, size = 32.dp, iconSize = 18.dp)
                 VolumeRow(player, width = 92.dp)
             }

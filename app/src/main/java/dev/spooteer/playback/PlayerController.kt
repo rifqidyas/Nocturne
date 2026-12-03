@@ -124,6 +124,8 @@ class PlayerController(private val context: Context) {
      */
     fun play(all: List<Track>, startIndex: Int = 0, shuffle: Boolean = false, asVideo: Boolean = false) {
         if (all.isEmpty()) return
+        // Playing on another device ("Memutar di …"): the songs start there.
+        if (c.link.routePlay(all, startIndex, shuffle)) return
         // Songs YouTube Music doesn't have stay in the list (greyed out) but never play: no wrong song instead.
         val start = all.getOrNull(startIndex.coerceIn(all.indices))
         if (start != null && c.store.isUnavailable(start.id)) {

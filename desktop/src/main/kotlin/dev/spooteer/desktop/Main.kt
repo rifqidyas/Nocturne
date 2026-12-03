@@ -81,7 +81,7 @@ fun main() {
     val icon = Thread.currentThread().contextClassLoader.getResourceAsStream("nocturne.png")?.use { BitmapPainter(loadImageBitmap(it)) }
 
     application {
-        val player = remember { PlayerController(context) }
+        val player = remember { PlayerController(context).also { container.link.attach(it) } }
         val desktopNav = remember { DesktopNav() }
         val windowState = rememberWindowState(size = DpSize(1360.dp, 860.dp), position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center))
         val mini by desktopNav.miniPlayer
@@ -112,6 +112,7 @@ fun main() {
         Window(
             visible = !mini,
             onCloseRequest = {
+                container.link.detach()
                 player.release()
                 runCatching { javafx.application.Platform.exit() }
                 exitApplication()

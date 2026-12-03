@@ -42,6 +42,13 @@ class AppContainer(private val context: Context) {
     /** "Dengar bersama": same song, same moment, on friends' phones (join with a code). */
     val together by lazy { dev.spooteer.data.together.ListenTogether(http) { videoIdOf(it) } }
 
+    /** "Hubungkan ke Windows": see and control Nocturne on a laptop, and hand the music over. */
+    val link by lazy {
+        val name = runCatching { android.provider.Settings.Global.getString(context.contentResolver, "device_name") }.getOrNull()
+            ?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
+        dev.spooteer.data.connect.DeviceLink(http, secure, isWindows = false, deviceName = name)
+    }
+
     /** In-app updates from GitHub Releases. */
     val updater by lazy {
         dev.spooteer.data.update.AppUpdater(context, http, BuildConfig.VERSION_NAME, BuildConfig.UPDATE_REPO)

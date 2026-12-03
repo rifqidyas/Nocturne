@@ -198,6 +198,8 @@ private val popExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> Exi
 fun SpooteerRoot(player: PlayerController) {
     val nav = rememberNavController()
     val ui by player.ui.collectAsStateWithLifecycle()
+    // Music on the laptop ("Putar di …", or while nothing plays here): shown and controlled instead.
+    val remote = dev.spooteer.ui.components.rememberRemotePeer(ui.isPlaying)
     var nowPlayingOpen by rememberSaveable { mutableStateOf(false) }
 
     // Progress ticker: only while playing; only the progress UI reads player.position.
@@ -320,6 +322,7 @@ fun SpooteerRoot(player: PlayerController) {
             composable(Tab.LIBRARY.route) { LibraryScreen(nav) }
             composable("history") { dev.spooteer.ui.screens.HistoryScreen(player, nav) }
             composable("together") { dev.spooteer.ui.screens.ListenTogetherScreen(player, nav) }
+            composable("link-scan") { dev.spooteer.ui.screens.LinkScanScreen(nav) }
             composable("settings") { SettingsScreen(nav) }
             composable("import") { ImportScreen(nav) }
             composable(
@@ -357,12 +360,14 @@ fun SpooteerRoot(player: PlayerController) {
         ) {
             val drag = rememberDraggableState { delta -> dragSheet(delta) }
             AnimatedVisibility(
-                ui.track != null,
+                ui.track != null || remote != null,
                 enter = slideInVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) { it } + fadeIn(tween(220)),
                 exit = slideOutVertically(tween(200, easing = FastOutLinearInEasing)) { it / 2 } + fadeOut(tween(160)),
             ) {
                 ForceDarkColors {
-                    MiniPlayer(
+                    // Music playing on the laptop: its mini player instead (tap for its full player).
+                    if (remote != null) dev.spooteer.ui.screens.RemoteMiniPlayer(remote, onOpen = { dev.spooteer.ui.screens.LinkSheets.remote = true })
+                    else MiniPlayer(
                         ui, player, onOpen = { setOpen(true) },
                         // Swipe up on the mini player to open the full player (no handle needed).
                         modifier = Modifier.draggable(
@@ -411,6 +416,9 @@ fun SpooteerRoot(player: PlayerController) {
                 }
             }
         }
+
+        // "Hubungkan ke perangkat" and the laptop's player.
+        dev.spooteer.ui.screens.LinkSheetsHost(player, remote, nav)
 
         // "Pilih sumber audio", opened from any song's ⋮ menu (also inside Now Playing).
         val appContainer = androidx.compose.ui.platform.LocalContext.current.container

@@ -57,6 +57,15 @@ class AppContainer(private val context: Context) {
     }
     val secure by lazy { SecureStore(context) }
 
+    /** "Hubungkan HP": the phone sees and controls this laptop, and hands music over (QR pairing). */
+    val link by lazy {
+        val name = System.getenv("COMPUTERNAME")?.takeIf { it.isNotBlank() } ?: "Windows"
+        dev.spooteer.data.connect.DeviceLink(
+            http, secure, isWindows = true, deviceName = name,
+            volumeOf = { it.volume }, setVolume = { p, v -> p.setVolume(v) },
+        )
+    }
+
     val legacyYouTubeMusic: YouTubeMusicMetadataProvider by lazy {
         initNewPipe()
         YouTubeMusicMetadataProvider()

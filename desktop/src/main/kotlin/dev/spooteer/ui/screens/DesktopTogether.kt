@@ -10,3 +10,9 @@ import androidx.compose.runtime.Composable
 @Suppress("UNUSED_PARAMETER")
 fun TogetherButton(onClick: () -> Unit) {
 }
+
+/** The phone's devices button (Home, Now Playing). Windows has its own in the player card (LinkUi.kt). */
+@Composable
+@Suppress("UNUSED_PARAMETER")
+fun LinkDevicesButton(round: Boolean = true) {
+}

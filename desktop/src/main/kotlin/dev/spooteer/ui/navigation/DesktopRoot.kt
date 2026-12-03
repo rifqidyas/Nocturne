@@ -47,6 +47,7 @@ import dev.spooteer.desktop.Toasts
 import dev.spooteer.playback.PlayerController
 import dev.spooteer.ui.desktop.CollectionPage
 import dev.spooteer.ui.desktop.PlayerCard
+import dev.spooteer.ui.desktop.RemoteCard
 import dev.spooteer.ui.desktop.RightColumn
 import dev.spooteer.ui.desktop.Sidebar
 import dev.spooteer.ui.desktop.TitleStrip
@@ -178,6 +179,8 @@ fun DesktopRoot(player: PlayerController, desktopNav: DesktopNav) {
     val dark = dev.spooteer.ui.theme.Sp.isDark
     val glow = dev.spooteer.ui.theme.Sp.Glow
     val playing = ui.track != null
+    // A phone playing (chosen with "Putar di …", or while nothing plays here): its card instead.
+    val remote = dev.spooteer.ui.components.rememberRemotePeer(ui.isPlaying)
     val artTarget by dev.spooteer.ui.theme.rememberArtworkColor(ui.track?.artworkUrl, dev.spooteer.ui.theme.Sp.Accent)
     val artColor = androidx.compose.animation.animateColorAsState(artTarget, androidx.compose.animation.core.tween(700), label = "art")
 
@@ -288,13 +291,14 @@ fun DesktopRoot(player: PlayerController, desktopNav: DesktopNav) {
                         }
                         // The player card rises in when a song starts.
                         androidx.compose.animation.AnimatedVisibility(
-                            playing,
+                            playing || remote != null,
                             enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
                                 androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(260)),
                             exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(160)) +
                                 androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(220)),
                         ) {
-                            PlayerCard(
+                            if (remote != null) RemoteCard(remote, player, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp, top = 4.dp))
+                            else PlayerCard(
                                 ui, player,
                                 onNowPlaying = { nowPlaying.value = 0 },
                                 onQueue = { nowPlaying.value = 1 },

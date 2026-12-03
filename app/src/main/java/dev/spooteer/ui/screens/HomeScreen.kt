@@ -290,6 +290,9 @@ private fun Header(
             Avatar(name, photo, onAccount)
             Spacer(Modifier.weight(1f))
             // "Dengar bersama" (blue while a session is on).
+            // "Hubungkan ke perangkat" (laptop with Nocturne for Windows).
+            LinkDevicesButton()
+            Spacer(Modifier.width(10.dp))
             TogetherButton(onTogether)
             Spacer(Modifier.width(10.dp))
             RoundIconButton(Icons.Default.Search, tr("Cari", "Search"), onSearch)

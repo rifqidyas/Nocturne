@@ -110,6 +110,8 @@ class PlayerController(context: Context) {
 
     fun play(all: List<Track>, startIndex: Int = 0, shuffle: Boolean = false, asVideo: Boolean = false) {
         if (all.isEmpty()) return
+        // Playing on another device ("Memutar di …"): the songs start there.
+        if (c.link.routePlay(all, startIndex, shuffle)) return
         val start = all.getOrNull(startIndex.coerceIn(all.indices))
         if (start != null && c.store.isUnavailable(start.id)) {
             android.widget.Toast.makeText(null, tr("\"${start.title}\" tidak ada di YouTube Music. Pilih sumbernya lewat menu ⋮.", "\"${start.title}\" isn't on YouTube Music. Choose a source from the ⋮ menu."),

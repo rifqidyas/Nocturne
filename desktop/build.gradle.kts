@@ -25,6 +25,8 @@ val sharedAndroidOnly = listOf(
     // "Dengar bareng" is not part of the Windows app (DesktopTogether.kt hides the Home button).
     "dev/spooteer/data/together/**",
     "dev/spooteer/ui/screens/ListenTogetherScreen.kt",
+    // Phone side of "Hubungkan perangkat" (QR scanner, remote player); Windows has LinkUi.kt.
+    "dev/spooteer/ui/screens/PhoneLink.kt",
     "dev/spooteer/data/update/**",
     "dev/spooteer/data/local/PlainStore.kt",
     "dev/spooteer/data/local/SecureStore.kt",
@@ -99,6 +101,8 @@ dependencies {
     implementation("com.ibm.icu:icu4j:77.1")
     // Secrets encrypted with the Windows account (DPAPI).
     implementation("net.java.dev.jna:jna-platform:5.17.0")
+    // QR code for "Hubungkan HP" (drawn by the app; encoding only).
+    implementation("com.google.zxing:core:3.5.3")
     // Title bar drawn by the app (JetBrains Runtime API; Compose already brings this version).
     implementation("org.jetbrains.runtime:jbr-api:1.5.0")
 
