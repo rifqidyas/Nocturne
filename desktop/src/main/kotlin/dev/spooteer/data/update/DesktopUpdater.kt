@@ -47,8 +47,8 @@ sealed interface UpdateState {
 
 /**
  * Updates from the project's GitHub Releases, like the Android app, but with the release's
- * Windows installer (.msi): downloaded inside the app, then Windows Installer upgrades
- * Nocturne in place (your data in %APPDATA% stays).
+ * Windows installer (Nocturne-x.y.z.exe): downloaded inside the app, then the installer
+ * upgrades Nocturne in place (your data in %APPDATA% stays).
  */
 class AppUpdater(
     context: Context,
@@ -116,10 +116,11 @@ class AppUpdater(
         _state.value = UpdateState.Available(s.release)
     }
 
-    /** Starts Windows Installer and closes Nocturne, so the installer can replace its files. */
+    /** Starts the installer and closes Nocturne, so the installer can replace its files. */
     fun install(file: File) {
         runCatching {
-            ProcessBuilder("msiexec", "/i", file.absolutePath).start()
+            if (file.name.endsWith(".msi", ignoreCase = true)) ProcessBuilder("msiexec", "/i", file.absolutePath).start()
+            else ProcessBuilder(file.absolutePath).start()
             Runtime.getRuntime().halt(0)
         }.onFailure { _state.value = UpdateState.Failed(null, UpdateState.Reason.INVALID_FILE) }
     }
@@ -141,7 +142,8 @@ class AppUpdater(
 
     private suspend fun downloadInstaller(release: ReleaseInfo, onProgress: (Float) -> Unit): File {
         dir.mkdirs()
-        val target = File(dir, "Nocturne-${release.version}.msi")
+        val ext = if (release.apkUrl.endsWith(".msi", ignoreCase = true)) "msi" else "exe"
+        val target = File(dir, "Nocturne-${release.version}.$ext")
         if (target.exists() && release.apkSize > 0 && target.length() == release.apkSize) return target
         val part = File(dir, target.name + ".part")
         val req = Request.Builder().url(release.apkUrl).header("User-Agent", "Nocturne-Windows").build()
@@ -178,12 +180,16 @@ class AppUpdater(
         private const val KEY_LAST_CHECK = "last_check"
         private val json = Json { ignoreUnknownKeys = true }
 
-        /** GitHub "latest release" JSON -> release with its Windows installer (null if it has none). */
+        /**
+         * GitHub "latest release" JSON -> release with its Windows installer (null if it has none).
+         * The installer is the .exe (an .msi is still understood, should a release carry one).
+         */
         fun parseRelease(body: String): ReleaseInfo? {
             val o = json.parseToJsonElement(body).jsonObject
             val tag = o.str("tag_name") ?: return null
-            val msi = o["assets"]?.jsonArray?.map { it.jsonObject }
-                ?.firstOrNull { it.str("name")?.endsWith(".msi", ignoreCase = true) == true } ?: return null
+            val assets = o["assets"]?.jsonArray?.map { it.jsonObject }.orEmpty()
+            fun named(ext: String) = assets.firstOrNull { it.str("name")?.endsWith(ext, ignoreCase = true) == true }
+            val msi = named(".exe") ?: named(".msi") ?: return null
             return ReleaseInfo(
                 version = tag.removePrefix("v").removePrefix("V"),
                 notes = o.str("body").orEmpty(),
