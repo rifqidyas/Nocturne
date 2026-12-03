@@ -73,6 +73,14 @@ import dev.spooteer.ui.screens.Load
 import dev.spooteer.ui.screens.PlaylistNameDialog
 import dev.spooteer.ui.screens.TrackPlace
 import dev.spooteer.ui.screens.rememberLoad
+import dev.spooteer.ui.screens.SortBy
+import dev.spooteer.ui.screens.SortChoices
+import dev.spooteer.ui.screens.TrackSort
+import dev.spooteer.ui.screens.rememberSortSettle
+import dev.spooteer.ui.screens.sortSettle
+import dev.spooteer.ui.screens.sortTracks
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberCoroutineScope
 import dev.spooteer.ui.screens.textEntry
 import dev.spooteer.ui.screens.trackActions
 import dev.spooteer.ui.theme.Sp
@@ -121,6 +129,37 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
     val progressMap by c.trackMatcher.progress.collectAsStateWithLifecycle()
     val matchProgress = localPlaylist?.let { progressMap[it.id] }
     val tracks = (detail as? Load.Ok)?.data?.tracks.orEmpty()
+    // Playlists and Liked songs can be ordered by title, artist, date added or length (remembered per list).
+    val sortChoices = when {
+        ref.kind == CollectionType.LIKED -> SortChoices.Liked
+        localPlaylist != null -> SortChoices.LocalPlaylist
+        ref.kind == CollectionType.PLAYLIST && !isLocal -> SortChoices.RemotePlaylist
+        else -> null
+    }
+    val sort = sortChoices?.let { ch -> TrackSort.decode(local.trackSorts[ref.id], ch.default).takeIf { it.by in ch.options } ?: ch.default }
+    val ordered = remember(tracks, sort) {
+        if (sort == null) tracks.withIndex().toList() else sortTracks(tracks, sort, newestFirst = ref.kind == CollectionType.LIKED)
+    }
+    val inOrder = remember(ordered) { ordered.map { it.value } }
+    val settle = rememberSortSettle(sort ?: TrackSort(SortBy.CUSTOM))
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    fun applySort(next: TrackSort) {
+        val ch = sortChoices ?: return
+        c.store.setTrackSort(ref.id, if (next == ch.default) null else next.encode())
+        if (listState.firstVisibleItemIndex > 0) scope.launch { listState.scrollToItem(0) }
+    }
+    /** Column title clicked: its natural direction, then the other way, then back to the list's own order. */
+    fun headerSort(option: SortBy) {
+        val ch = sortChoices ?: return
+        val cur = sort ?: return
+        if (option !in ch.options) return
+        applySort(when {
+            cur.by != option -> cur.pick(option)
+            cur.descending == (option == SortBy.ADDED) -> cur.pick(option)
+            else -> ch.default
+        })
+    }
     val thisActive = ui.track != null && tracks.any { it.id == ui.track?.id }
     val playingThis = thisActive && (ui.isPlaying || ui.isBuffering)
     val title = localPlaylist?.name ?: (detail as? Load.Ok)?.data?.ref?.title ?: ref.title
@@ -160,9 +199,9 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DkButton(if (playingThis) tr("Jeda", "Pause") else tr("Putar", "Play"),
-                    { if (thisActive) player.togglePlay() else if (tracks.isNotEmpty()) player.play(tracks) },
+                    { if (thisActive) player.togglePlay() else if (inOrder.isNotEmpty()) player.play(inOrder) },
                     Modifier.weight(1f), icon = if (playingThis) Icons.Default.Pause else Icons.Default.PlayArrow, kind = BtnKind.PRIMARY, height = 44.dp)
-                DkButton(tr("Acak", "Shuffle"), { if (tracks.isNotEmpty()) player.play(tracks, tracks.indices.random(), shuffle = true) },
+                DkButton(tr("Acak", "Shuffle"), { if (inOrder.isNotEmpty()) player.play(inOrder, inOrder.indices.random(), shuffle = true) },
                     Modifier.weight(1f), icon = Icons.Default.Shuffle, height = 44.dp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -231,25 +270,34 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
         }
 
         // ---- Right: songs --------------------------------------------------------------
-        val shown = if (filter.isBlank()) tracks.withIndex().toList()
-        else tracks.withIndex().filter { (_, t) -> t.title.contains(filter, true) || t.artistLine.contains(filter, true) || t.album.orEmpty().contains(filter, true) }
+        // Each entry: its place in the shown order (for # and play) and in the stored list.
+        val numbered = ordered.withIndex().toList()
+        val shown = if (filter.isBlank()) numbered
+        else numbered.filter { (_, iv) -> val t = iv.value; t.title.contains(filter, true) || t.artistLine.contains(filter, true) || t.album.orEmpty().contains(filter, true) }
         val isAlbum = ref.kind == CollectionType.ALBUM
-        SmoothLazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(start = 8.dp, end = 32.dp, top = 28.dp, bottom = 64.dp)) {
+        SmoothLazyColumn(Modifier.weight(1f).fillMaxHeight(), state = listState, contentPadding = PaddingValues(start = 8.dp, end = 32.dp, top = 28.dp, bottom = 64.dp)) {
             item(key = "tools") {
-                Row(
-                    Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(13.dp)).background(Dk.Panel).padding(horizontal = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Default.Search, null, tint = Dk.Muted, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Box(Modifier.weight(1f)) {
-                        if (filter.isEmpty()) Text(tr("Cari di daftar ini", "Find in this list"), color = Dk.Muted, fontSize = 13.sp)
-                        BasicTextField(filter, { filter = it }, singleLine = true, textStyle = TextStyle(color = Sp.Text, fontSize = 13.sp),
-                            cursorBrush = SolidColor(Sp.Accent), modifier = Modifier.fillMaxWidth().textEntry())
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(13.dp)).background(Dk.Panel).padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Default.Search, null, tint = Dk.Muted, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Box(Modifier.weight(1f)) {
+                            if (filter.isEmpty()) Text(tr("Cari di daftar ini", "Find in this list"), color = Dk.Muted, fontSize = 13.sp)
+                            BasicTextField(filter, { filter = it }, singleLine = true, textStyle = TextStyle(color = Sp.Text, fontSize = 13.sp),
+                                cursorBrush = SolidColor(Sp.Accent), modifier = Modifier.fillMaxWidth().textEntry())
+                        }
+                    }
+                    if (sortChoices != null && sort != null && tracks.size > 1) {
+                        Spacer(Modifier.width(8.dp))
+                        SortButton(sortChoices, sort, ::applySort)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                TrackHeader(showAlbum = !isAlbum)
+                TrackHeader(showAlbum = !isAlbum, sort = sort,
+                    onSort = if (sortChoices != null && tracks.size > 1) ::headerSort else null)
             }
             when (detail) {
                 Load.Loading -> item { LoadingBox() }
@@ -262,10 +310,12 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                             else -> tr("Tidak ada lagu.", "No songs.")
                         })
                     }
-                    itemsIndexed(shown, key = { _, iv -> "${iv.index}-${iv.value.id}" }) { _, iv ->
-                        val (i, t) = iv
+                    // Keys follow the stored place, so a song keeps its row when the order changes.
+                    itemsIndexed(shown, key = { _, e -> "${e.value.index}-${e.value.value.id}" }) { _, e ->
+                        val pos = e.index
+                        val (i, t) = e.value
                         TrackLine(
-                            t, i + 1, ui.track?.id == t.id, dl[t.id],
+                            t, pos + 1, ui.track?.id == t.id, dl[t.id],
                             actions = trackActions(
                                 context, player, t, dl[t.id],
                                 place = when {
@@ -274,7 +324,8 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                                     else -> TrackPlace.Anywhere
                                 },
                             ) { nav.openCollection(it) },
-                            onClick = { player.play(tracks, i) },
+                            onClick = { player.play(inOrder, pos) },
+                            modifier = Modifier.sortSettle(settle),
                             showAlbum = !isAlbum, showArt = !isAlbum,
                             unavailable = t.id in local.unavailable,
                         )

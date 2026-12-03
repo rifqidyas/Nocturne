@@ -38,19 +38,61 @@ import dev.spooteer.ui.components.CoverArt
 import dev.spooteer.ui.components.LikeButton
 import dev.spooteer.ui.components.TrackMenuAction
 import dev.spooteer.ui.components.formatTime
+import dev.spooteer.ui.screens.SortBy
+import dev.spooteer.ui.screens.TrackSort
 import dev.spooteer.ui.theme.Sp
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.rotate
 
-/** Column titles above a [TrackLine] list. */
+/**
+ * Column titles above a [TrackLine] list. With [onSort], JUDUL and DURASI can be clicked to
+ * order the list by them (an arrow shows which one and which way), like on Spotify.
+ */
 @Composable
-fun TrackHeader(showAlbum: Boolean = true, modifier: Modifier = Modifier) {
+fun TrackHeader(showAlbum: Boolean = true, modifier: Modifier = Modifier, sort: TrackSort? = null, onSort: ((SortBy) -> Unit)? = null) {
     Row(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         val style = Modifier
         Text("#", color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = style.width(34.dp))
         Spacer(Modifier.width(58.dp))
-        Text(tr("JUDUL", "TITLE"), color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(2.2f))
+        Box(Modifier.weight(2.2f)) { HeaderCell(tr("JUDUL", "TITLE"), SortBy.TITLE, sort, onSort) }
         if (showAlbum) Text("ALBUM", color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1.3f).padding(start = 14.dp))
-        Spacer(Modifier.width(36.dp + 36.dp + 32.dp))
-        Text(tr("DURASI", "TIME"), color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.End, modifier = Modifier.width(52.dp))
+        Spacer(Modifier.width(36.dp + 36.dp + 32.dp - 24.dp))
+        Box(Modifier.width(52.dp + 24.dp), contentAlignment = Alignment.CenterEnd) { HeaderCell(tr("DURASI", "TIME"), SortBy.DURATION, sort, onSort, end = true) }
+    }
+}
+
+@Composable
+private fun HeaderCell(label: String, option: SortBy, sort: TrackSort?, onSort: ((SortBy) -> Unit)?, end: Boolean = false) {
+    val active = sort?.by == option
+    val color by animateColorAsState(if (active) Sp.Accent else Dk.Muted, tween(160), label = "headColor")
+    val turn by animateFloatAsState(if (active && sort?.descending == true) 180f else 0f, tween(220, easing = FastOutSlowInEasing), label = "headArrow")
+    Row(
+        Modifier.clip(RoundedCornerShape(6.dp))
+            .then(if (onSort != null) Modifier.clickable { onSort(option) }.handCursor() else Modifier)
+            .padding(horizontal = 2.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (end) HeaderArrow(active, turn)
+        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+        if (!end) HeaderArrow(active, turn)
+    }
+}
+
+@Composable
+private fun HeaderArrow(active: Boolean, turn: Float) {
+    AnimatedVisibility(active, enter = fadeIn(tween(140)) + expandHorizontally(tween(160)), exit = fadeOut(tween(120)) + shrinkHorizontally(tween(140))) {
+        Icon(Icons.Default.ArrowUpward, null, tint = Sp.Accent, modifier = Modifier.padding(horizontal = 4.dp).size(13.dp).rotate(turn))
     }
 }
 

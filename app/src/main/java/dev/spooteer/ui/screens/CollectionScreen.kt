@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -135,13 +137,29 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
     val ownPlaylist = localPlaylist?.source == LocalStore.SOURCE_WAVE
     val tint = Sp.tintFor(ref.id)
     val tracks = (detail as? Load.Ok)?.data?.tracks.orEmpty()
+    // Playlists and Liked songs can be ordered by title, artist, date added or length (remembered per list).
+    val sortChoices = when {
+        ref.kind == CollectionType.LIKED -> SortChoices.Liked
+        localPlaylist != null -> SortChoices.LocalPlaylist
+        ref.kind == CollectionType.PLAYLIST && !isLocalList -> SortChoices.RemotePlaylist
+        else -> null
+    }
+    val sort = sortChoices?.let { ch -> TrackSort.decode(local.trackSorts[ref.id], ch.default).takeIf { it.by in ch.options } ?: ch.default }
+    val ordered = remember(tracks, sort) {
+        if (sort == null) tracks.withIndex().toList() else sortTracks(tracks, sort, newestFirst = ref.kind == CollectionType.LIKED)
+    }
+    val inOrder = remember(ordered) { ordered.map { it.value } }
+    var sorting by remember { mutableStateOf(false) }
+    val settle = rememberSortSettle(sort ?: TrackSort(SortBy.CUSTOM))
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     // This list is what's in the player (even while buffering or paused): the big button then
     // pauses/resumes instead of restarting the list from song 1.
     val thisListActive = ui.track != null && tracks.any { it.id == ui.track?.id }
     val playingThis = thisListActive && (ui.isPlaying || ui.isBuffering)
 
     // Transparent: the app's background gradients (palette on top, playing song at the bottom) show through.
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChromePadding)) {
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = BottomChromePadding)) {
         item(key = "header") {
             Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.85f), tint.copy(alpha = 0.25f), Color.Transparent)))) {
                 IconButton(onClick = { nav.popBackStack() }, modifier = Modifier.statusBarsPadding().padding(start = 4.dp)) {
@@ -219,11 +237,11 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(onClick = { player.play(tracks, tracks.indices.randomOrNull() ?: 0, shuffle = true) }) {
+                    IconButton(onClick = { player.play(inOrder, inOrder.indices.randomOrNull() ?: 0, shuffle = true) }) {
                         Icon(Icons.Default.Shuffle, tr("Acak", "Shuffle"), tint = Sp.TextDim)
                     }
                     FilledIconButton(
-                        onClick = { if (thisListActive) player.togglePlay() else player.play(tracks) },
+                        onClick = { if (thisListActive) player.togglePlay() else player.play(inOrder) },
                         colors = IconButtonDefaults.filledIconButtonColors(containerColor = Sp.Accent, contentColor = Sp.OnAccent),
                         modifier = Modifier.size(56.dp),
                     ) {
@@ -236,6 +254,10 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
         // Imported playlists: how accurately they match YouTube Music, in plain words.
         if (localPlaylist != null && localPlaylist.source == "Spotify") item(key = "match-status") {
             MatchStatus(localPlaylist, matchProgress, local.verifiedMatches, local.unavailable)
+        }
+
+        if (sort != null && sortChoices != null && tracks.size > 1) item(key = "sort") {
+            SortBar(sort, isDefault = sort == sortChoices.default, onClick = { sorting = true })
         }
 
         when (detail) {
@@ -264,8 +286,11 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
                         }
                     }
                 } else
-                itemsIndexed(tracks, key = { i, t -> "$i-${t.id}" }, contentType = { _, _ -> "track" }) { i, t ->
-                    TrackRow(t, ui.track?.id == t.id, dl[t.id], onClick = { player.play(tracks, i) },
+                // Keys follow the stored place, so a song keeps its row when the order changes.
+                itemsIndexed(ordered, key = { _, iv -> "${iv.index}-${iv.value.id}" }, contentType = { _, _ -> "track" }) { pos, iv ->
+                    val (i, t) = iv
+                    Box(Modifier.sortSettle(settle)) {
+                    TrackRow(t, ui.track?.id == t.id, dl[t.id], onClick = { player.play(inOrder, pos) },
                         actions = trackActions(
                             context, player, t, dl[t.id],
                             // "Remove" matches where the song is: this playlist, Liked, Downloads, your YouTube Music likes.
@@ -281,6 +306,7 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
                         unavailable = t.id in local.unavailable,
                         // Inside one of your playlists every song would be ticked: no need.
                         markInPlaylist = localPlaylist == null)
+                    }
                 }
                 if (detail.data.related.isNotEmpty()) item(key = "related") {
                     Carousel(if (ref.kind == CollectionType.ARTIST) tr("Diskografi", "Discography") else tr("Lainnya", "More"), detail.data.related) { nav.openCollection(it) }
@@ -288,6 +314,18 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
             }
         }
     }
+
+    if (sorting && sort != null && sortChoices != null) SortSheet(
+        sortChoices, sort,
+        onPick = { next ->
+            c.store.setTrackSort(ref.id, if (next == sortChoices.default) null else next.encode())
+            // Scrolled down the list: start again at its first song in the new order.
+            val firstSong = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "sort" }?.index
+                ?: if (localPlaylist?.source == "Spotify") 2 else 1
+            if (listState.firstVisibleItemIndex > firstSong) scope.launch { listState.scrollToItem(firstSong) }
+        },
+        onDismiss = { sorting = false },
+    )
 
     if (renaming && localPlaylist != null) PlaylistNameDialog(
         tr("Ganti nama playlist", "Rename playlist"), tr("Simpan", "Save"), initial = localPlaylist.name,

@@ -79,6 +79,8 @@ data class LocalState(
     val downloadGroups: List<DownloadGroup> = emptyList(),
     /** Long-term listening taste (not limited to 2 days like the history): drives Home's "Untukmu". */
     val plays: Map<String, PlayStat> = emptyMap(),
+    /** How each playlist / Liked songs is ordered ("TITLE", "DURATION:desc" …), by collection id. */
+    val trackSorts: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -135,6 +137,11 @@ class LocalStore(context: Context) {
     fun update(block: (LocalState) -> LocalState) {
         _state.update(block)
         persist()
+    }
+
+    /** Remember how a list is ordered; [value] null goes back to the list's own order. */
+    fun setTrackSort(listId: String, value: String?) = update { s ->
+        s.copy(trackSorts = if (value == null) s.trackSorts - listId else s.trackSorts + (listId to value))
     }
 
     fun isLiked(id: String) = _state.value.liked.any { it.id == id }
