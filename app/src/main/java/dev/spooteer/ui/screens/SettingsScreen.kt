@@ -257,6 +257,8 @@ fun SettingsScreen(nav: NavHostController) {
             c.store.update { s -> s.copy(settings = s.settings.copy(autoplay = on)) }
         }
         Spacer(Modifier.height(8.dp))
+        CrossfadeSetting(settings.crossfadeSec) { sec -> c.store.update { s -> s.copy(settings = s.settings.copy(crossfadeSec = sec)) } }
+        Spacer(Modifier.height(8.dp))
         SwitchRow(tr("Kualitas tinggi", "High quality"), tr("Lebih boros kuota", "Uses more data"), settings.highQuality) { on ->
             c.store.update { s -> s.copy(settings = s.settings.copy(highQuality = on)) }
         }

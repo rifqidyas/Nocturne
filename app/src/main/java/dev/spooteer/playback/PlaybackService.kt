@@ -44,26 +44,35 @@ class PlaybackService : MediaSessionService() {
     private val recovery = PlaybackRecovery()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    /** The player the session controls; a crossfade swaps in a new one. */
+    private lateinit var player: ExoPlayer
+    private lateinit var autoQueue: AutoQueue
+    private lateinit var crossfader: Crossfader
+    private val mainListener: Player.Listener by lazy { listener() }
+
+    private val audioAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+
+    /** [focus]: handles audio focus and "headphones unplugged" (only the player you hear in the end). */
+    private fun buildPlayer(focus: Boolean): ExoPlayer = ExoPlayer.Builder(this)
+        .setMediaSourceFactory(SpooteerMediaSourceFactory(c.playerDataSourceFactory))
+        // Start playing after 1 s of audio instead of 2.5 s: songs begin sooner.
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(15_000, 40_000, 1_000, 2_000)
+                .build(),
+        )
+        .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ focus)
+        .setHandleAudioBecomingNoisy(focus) // pause when headphones are unplugged
+        .setWakeMode(C.WAKE_MODE_NETWORK)
+        .build()
+
     override fun onCreate() {
         super.onCreate()
         c = container
-        val player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(SpooteerMediaSourceFactory(c.playerDataSourceFactory))
-            // Start playing after 1 s of audio instead of 2.5 s: songs begin sooner.
-            .setLoadControl(
-                DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 40_000, 1_000, 2_000)
-                    .build(),
-            )
-            .setAudioAttributes(
-                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
-                /* handleAudioFocus = */ true,
-            )
-            .setHandleAudioBecomingNoisy(true) // pause when headphones are unplugged
-            .setWakeMode(C.WAKE_MODE_NETWORK)
-            .build()
-        player.addListener(listener(player))
-        player.addListener(AutoQueue(c, player, scope, ::playable))
+        player = buildPlayer(focus = true)
+        autoQueue = AutoQueue(c, player, scope, ::playable)
+        player.addListener(mainListener)
+        player.addListener(autoQueue)
 
         val openApp = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -75,6 +84,30 @@ class PlaybackService : MediaSessionService() {
         setMediaNotificationProvider(DefaultMediaNotificationProvider.Builder(this).build().apply {
             setSmallIcon(R.drawable.ic_wave_mark)
         })
+        crossfader = Crossfader(
+            scope,
+            fadeMs = { c.store.state.value.settings.crossfadeSec.coerceIn(0, 10) * 1000L },
+            current = { player },
+            build = { buildPlayer(focus = false) },
+            attributes = audioAttributes,
+            swap = ::swapPlayer,
+        )
+        crossfader.start()
+    }
+
+    /** Crossfade: [new] (already playing the next song) takes over the session from [old]. */
+    private fun swapPlayer(old: ExoPlayer, new: ExoPlayer) {
+        old.removeListener(mainListener)
+        old.removeListener(autoQueue)
+        player = new
+        autoQueue.player = new
+        new.addListener(mainListener)
+        new.addListener(autoQueue)
+        session?.player = new
+        // The new player started on the next song without a transition the listeners saw.
+        val item = new.currentMediaItem
+        mainListener.onMediaItemTransition(item, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        autoQueue.onMediaItemTransition(item, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
     }
 
     /** Track item -> playable item (resolvable URI + cache key). Same rules for UI and Autoplay. */
@@ -96,7 +129,7 @@ class PlaybackService : MediaSessionService() {
             .build()
     }
 
-    private fun listener(player: ExoPlayer) = object : Player.Listener {
+    private fun listener() = object : Player.Listener {
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
             item?.mediaId?.let { id ->
                 c.findTrack(id)?.let { t ->
@@ -240,6 +273,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         stopWaiting()
+        crossfader.release()
         scope.cancel()
         session?.run { player.release(); release() }
         session = null

@@ -26,7 +26,7 @@ import kotlinx.coroutines.withContext
  */
 class AutoQueue(
     private val c: AppContainer,
-    private val player: Player,
+    var player: Player,
     private val scope: CoroutineScope,
     /** Turns a Track into a fully playable item (URI + cache key), as the session would. */
     private val playable: (MediaItem) -> MediaItem,

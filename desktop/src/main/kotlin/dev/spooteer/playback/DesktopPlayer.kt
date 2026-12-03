@@ -9,6 +9,7 @@ import dev.spooteer.data.youtube.NotOnYouTubeMusic
 import dev.spooteer.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -251,13 +252,19 @@ class PlayerController(context: Context) {
 
     private val played = LinkedHashSet<String>()
 
-    /** Fetch the current song's audio (cached / downloaded files are instant) and play it. */
-    private fun startCurrent(startMs: Long) {
+    /**
+     * Fetch the current song's audio (cached / downloaded files are instant) and play it.
+     * [fadeMs] > 0: crossfade from the song playing now ([file] is then already fetched).
+     */
+    private fun startCurrent(startMs: Long, fadeMs: Long = 0, file: File? = null) {
         val item = items.getOrNull(index) ?: return
         val track = item.track
         loadJob?.cancel()
         waitJob?.cancel()
-        engine.stop()
+        fadeWatch?.cancel()
+        // The old song fades out over what's left of it, so it reaches silence right at its end.
+        if (fadeMs > 0) engine.fadeOutCurrent((engine.durationMs - engine.positionMs()).coerceIn(500, fadeMs))
+        else engine.stop()
         loaded = false
         buffering = true
         error = null
@@ -265,21 +272,73 @@ class PlayerController(context: Context) {
         onTransition(track)
         publish()
         loadJob = c.appScope.launch {
-            val file = runCatching { withContext(Dispatchers.IO) { c.audioFiles.fileFor(track) } }
+            val result = if (file != null) Result.success(file)
+                else runCatching { withContext(Dispatchers.IO) { c.audioFiles.fileFor(track) } }
             if (items.getOrNull(index)?.track?.id != track.id) return@launch
-            file.onSuccess { f ->
+            result.onSuccess { f ->
                 engine.load(f, startMs, playWhenReady, object : AudioEngine.Listener {
                     override fun onReady(durationMs: Long) = onMain {
                         loaded = true; buffering = false; failuresInRow = 0
                         _position.value = PlayerPosition(startMs, durationMs)
                         publish()
+                        watchForCrossfade(track)
                     }
                     override fun onEnded() = onMain { songEnded() }
                     override fun onError(message: String) = onMain { failed(track, Exception(message)) }
-                })
+                }, fadeInMs = fadeMs)
             }.onFailure { failed(track, it) }
         }
         prefetch()
+    }
+
+    // ---- Crossfade -----------------------------------------------------------------------
+
+    private var fadeWatch: Job? = null
+
+    /** The song that plays after the current one when it ends by itself, or null. */
+    private fun nextIndex(): Int? = when {
+        repeatMode == Player.REPEAT_MODE_ONE -> null
+        index + 1 < items.size -> index + 1
+        repeatMode == Player.REPEAT_MODE_ALL && items.size > 1 -> 0
+        else -> null
+    }
+
+    /**
+     * With crossfade on: about 15 s before [track] ends, make sure the next song's audio is
+     * fetched; [AppSettings.crossfadeSec] before the end, start it while this one fades out.
+     * If the next song isn't ready by then, the songs change the normal way. Skipping, picking
+     * a song or pausing never crossfades.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun watchForCrossfade(track: Track) {
+        fadeWatch?.cancel()
+        fadeWatch = c.appScope.launch {
+            var nextId: String? = null
+            var nextFile: kotlinx.coroutines.Deferred<File>? = null
+            while (true) {
+                delay(200)
+                if (items.getOrNull(index)?.track?.id != track.id || !loaded) return@launch
+                val fade = c.store.state.value.settings.crossfadeSec.coerceIn(0, 10) * 1000L
+                val duration = engine.durationMs
+                if (fade <= 0 || !playWhenReady || duration < fade * 2 + 5_000) continue
+                val left = duration - engine.positionMs()
+                if (left > fade + 15_000) continue
+                val n = nextIndex() ?: continue
+                val next = items[n].track
+                if (next.id != nextId) {
+                    nextId = next.id
+                    // Not tied to this watcher, so a shared download is never cancelled halfway.
+                    nextFile = c.appScope.async(Dispatchers.IO) { c.audioFiles.fileFor(next) }
+                }
+                if (left <= fade) {
+                    val f = nextFile?.takeIf { it.isCompleted }?.let { runCatching { it.getCompleted() }.getOrNull() }
+                        ?: return@launch // not ready: the normal change at the end
+                    index = n
+                    startCurrent(0, fade, f)
+                    return@launch
+                }
+            }
+        }
     }
 
     private fun onMain(block: () -> Unit) { c.appScope.launch { block() } }

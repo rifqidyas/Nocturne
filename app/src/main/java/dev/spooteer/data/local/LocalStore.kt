@@ -24,6 +24,8 @@ data class AppSettings(
     val themeMode: String = "SYSTEM",
     /** Add similar songs automatically when the queue runs out. */
     val autoplay: Boolean = true,
+    /** Seconds the end of a song and the start of the next one overlap (0 = off, up to 10). */
+    val crossfadeSec: Int = 0,
     /** Romanized line (Korean / Japanese romaji / Chinese pinyin) under each lyric line. */
     val romanizeLyrics: Boolean = true,
     /** AppLanguage name: SYSTEM (phone language), EN or ID. */

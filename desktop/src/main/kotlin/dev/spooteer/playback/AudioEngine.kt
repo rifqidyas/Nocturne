@@ -7,6 +7,9 @@ import javafx.util.Duration
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Plays one local audio file at a time with JavaFX Media (AAC / M4A decoded by Windows).
@@ -29,7 +32,8 @@ class AudioEngine {
         fun onError(message: String)
     }
 
-    fun load(file: File, startMs: Long, playWhenReady: Boolean, listener: Listener) {
+    /** [fadeInMs] > 0: starts silent and rises to the volume (crossfade with [fadeOutCurrent]). */
+    fun load(file: File, startMs: Long, playWhenReady: Boolean, listener: Listener, fadeInMs: Long = 0) {
         val gen = ++generation
         durationMs = 0
         fx {
@@ -41,12 +45,14 @@ class AudioEngine {
             }
             val p = MediaPlayer(media)
             player = p
-            p.volume = volume
+            p.volume = if (fadeInMs > 0) 0.0 else volume
             p.setOnReady {
                 if (gen != generation) return@setOnReady
                 durationMs = media.duration.toMillis().takeIf { it.isFinite() }?.toLong() ?: 0
                 if (startMs > 0) p.seek(Duration.millis(startMs.toDouble()))
                 if (playWhenReady) p.play()
+                // Equal-power curve: the two songs together stay about as loud as one.
+                if (fadeInMs > 0) fade(p, fadeInMs, keepGoing = { player === p }) { t -> volume * sin(t * PI / 2) }
                 listener.onReady(durationMs)
             }
             p.setOnEndOfMedia { if (gen == generation) listener.onEnded() }
@@ -55,8 +61,28 @@ class AudioEngine {
         }
     }
 
+    /**
+     * Crossfade: the current song keeps playing and fades out over [ms], then is closed; the
+     * next [load] (with the same fadeInMs) starts alongside it. Its callbacks are ignored from now.
+     */
+    fun fadeOutCurrent(ms: Long) {
+        generation++
+        durationMs = 0
+        fx {
+            val p = player ?: return@fx
+            player = null
+            fading += p
+            val from = p.volume
+            val close = { if (fading.remove(p)) p.dispose() }
+            p.setOnEndOfMedia { close() }
+            p.setOnError { close() }
+            fade(p, ms, keepGoing = { p in fading }, done = close) { t -> from * cos(t * PI / 2) }
+        }
+    }
+
     fun play() = fx { player?.play() }
-    fun pause() = fx { player?.pause() }
+    /** Pausing during a crossfade ends the song that was fading out. */
+    fun pause() = fx { player?.pause(); closeFading() }
 
     fun seekTo(ms: Long) = fx { player?.seek(Duration.millis(ms.coerceAtLeast(0).toDouble())) }
 
@@ -69,7 +95,33 @@ class AudioEngine {
     fun stop() {
         generation++
         durationMs = 0
-        fx { player?.dispose(); player = null }
+        fx { player?.dispose(); player = null; closeFading() }
+    }
+
+    /** Songs fading out after a crossfade (JavaFX thread only). */
+    private val fading = ArrayList<MediaPlayer>()
+
+    private fun closeFading() {
+        fading.forEach { runCatching { it.dispose() } }
+        fading.clear()
+    }
+
+    /**
+     * Sets [p]'s volume to [level] (t = 0..1 over [ms]) every 40 ms on the JavaFX thread; stops
+     * early when [keepGoing] turns false, calls [done] once at the end.
+     */
+    private fun fade(p: MediaPlayer, ms: Long, keepGoing: () -> Boolean, done: () -> Unit = {}, level: (Double) -> Double) {
+        val start = System.nanoTime()
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val task = arrayOfNulls<java.util.concurrent.ScheduledFuture<*>>(1)
+        task[0] = ticker.scheduleAtFixedRate({
+            val t = ((System.nanoTime() - start) / 1e6 / ms).coerceIn(0.0, 1.0)
+            Platform.runLater {
+                if (finished.get()) return@runLater
+                if (!keepGoing()) { finished.set(true); task[0]?.cancel(false); return@runLater }
+                runCatching { p.volume = level(t).coerceIn(0.0, 1.0) }
+                if (t >= 1.0) { finished.set(true); task[0]?.cancel(false); done() }            }
+        }, 0, 40, TimeUnit.MILLISECONDS)
     }
 
     /** Read from any thread (JavaFX keeps the current time in a plain field). */
@@ -86,6 +138,10 @@ class AudioEngine {
 
     companion object {
         private val ready = CountDownLatch(1)
+        /** Drives crossfade volume steps. */
+        private val ticker = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "Nocturne-fade").apply { isDaemon = true }
+        }
         /** Calls made before JavaFX is up, kept in order. */
         private val early = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
             Thread(r, "Nocturne-fx-wait").apply { isDaemon = true }

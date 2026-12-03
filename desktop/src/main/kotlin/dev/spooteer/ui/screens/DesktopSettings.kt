@@ -214,6 +214,8 @@ fun SettingsScreen(nav: NavHostController) {
                 c.store.update { s -> s.copy(settings = s.settings.copy(autoplay = on)) }
             }
             Spacer(Modifier.height(8.dp))
+            CrossfadeSetting(settings.crossfadeSec) { sec -> c.store.update { s -> s.copy(settings = s.settings.copy(crossfadeSec = sec)) } }
+            Spacer(Modifier.height(8.dp))
             SwitchRow(
                 tr("Lirik latin (romanisasi)", "Romanized lyrics"),
                 tr("Korea, Jepang, dan China", "Korean, Japanese and Chinese"),
