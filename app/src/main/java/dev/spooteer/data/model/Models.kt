@@ -77,6 +77,8 @@ data class LocalPlaylist(
     val owner: String? = null,
     /** Spotify's share link only gives the first 100 songs: the playlist may have more. */
     val truncated: Boolean = false,
+    /** Songs you added in Nocturne to an imported playlist (ids); kept when it is refreshed. */
+    val added: List<String> = emptyList(),
 ) {
     fun ref() = CollectionRef(
         CollectionRef.LOCAL_PLAYLIST + id, CollectionType.PLAYLIST.name, name,

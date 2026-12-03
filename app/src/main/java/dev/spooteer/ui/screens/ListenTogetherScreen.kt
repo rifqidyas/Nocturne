@@ -1,6 +1,5 @@
 package dev.spooteer.ui.screens
 
-import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -130,7 +129,7 @@ fun ListenTogetherScreen(player: PlayerController, nav: NavHostController) {
                             textStyle = MaterialTheme.typography.titleLarge.copy(fontFamily = FontFamily.Monospace, letterSpacing = 6.sp, textAlign = TextAlign.Center),
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, imeAction = ImeAction.Go),
                             keyboardActions = KeyboardActions(onGo = { if (valid) together.join(code, player) }),
-                            shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().textEntry(),
                             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Sp.Accent, cursorColor = Sp.Accent),
                         )
                         Spacer(Modifier.height(10.dp))
@@ -176,7 +175,7 @@ private fun HostingCard(s: TogetherState.Hosting, onEnd: () -> Unit) {
                     onClick = {
                         val text = tr("Dengar bareng aku di Nocturne! Buka Beranda → ikon teman → Gabung, lalu masukkan kode: ${s.code}",
                             "Listen with me on Nocturne! Open Home → friends icon → Join, and enter the code: ${s.code}")
-                        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
+                        shareText(context, text)
                     },
                     shape = CircleShape, colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Sp.AccentDark),
                 ) {

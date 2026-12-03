@@ -239,6 +239,7 @@ fun PlaylistNameDialog(title: String, confirm: String, initial: String = "", onD
                 label = { Text(tr("Nama playlist", "Playlist name")) },
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Sp.Accent, focusedLabelColor = Sp.Accent, cursorColor = Sp.Accent),
+                modifier = Modifier.textEntry(),
             )
         },
         confirmButton = {

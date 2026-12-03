@@ -1,0 +1,392 @@
+package dev.spooteer.playback
+
+import android.content.Context
+import androidx.media3.common.Player
+import dev.spooteer.container
+import dev.spooteer.data.local.PropertiesFile
+import dev.spooteer.data.model.Track
+import dev.spooteer.data.youtube.NotOnYouTubeMusic
+import dev.spooteer.i18n.tr
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** Everything except the playback position: changes rarely, so screens recompose rarely. */
+data class PlayerUi(
+    val track: Track? = null,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val shuffle: Boolean = false,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val queue: List<Track> = emptyList(),
+    /** Same size as [queue]: true for songs added by Autoplay. */
+    val queueAuto: List<Boolean> = emptyList(),
+    val queueIndex: Int = 0,
+    val error: String? = null,
+    /** Music videos play as audio on Windows. */
+    val showingVideo: Boolean = false,
+)
+
+data class PlayerPosition(val positionMs: Long = 0, val durationMs: Long = 0) {
+    val fraction: Float get() = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+}
+
+/**
+ * The Windows player: same API as the Android PlayerController, so the shared screens
+ * work unchanged. Queue, shuffle, repeat and Autoplay follow the Android app's rules.
+ * All calls come from the UI thread; JavaFX callbacks are moved back onto it.
+ */
+class PlayerController(context: Context) {
+    private val c = context.container
+    private val engine = AudioEngine()
+    private val prefs = PropertiesFile(File(context.filesDir, "player.properties"))
+
+    private class Item(val track: Track, val auto: Boolean, val userQueued: Boolean, var seq: Double)
+
+    private val items = ArrayList<Item>()
+    private var index = 0
+    private var playWhenReady = false
+    private var loaded = false
+    private var buffering = false
+    private var error: String? = null
+    private var shuffle = false
+    private var repeatMode = Player.REPEAT_MODE_OFF
+    private var loadJob: Job? = null
+    private var waitJob: Job? = null
+    private var failuresInRow = 0
+
+    private val _ui = MutableStateFlow(PlayerUi())
+    val ui: StateFlow<PlayerUi> = _ui.asStateFlow()
+
+    private val _position = MutableStateFlow(PlayerPosition())
+    val position: StateFlow<PlayerPosition> = _position.asStateFlow()
+
+    /** 0..1, remembered between sessions. */
+    private val _volume = MutableStateFlow(prefs.get("volume")?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f)
+    val volume: StateFlow<Float> = _volume.asStateFlow()
+
+    init {
+        engine.setVolume(_volume.value.toDouble())
+    }
+
+    fun connect() = Unit
+
+    fun release() = engine.stop()
+
+    fun setVolume(v: Float) {
+        _volume.value = v.coerceIn(0f, 1f)
+        engine.setVolume(_volume.value.toDouble())
+        prefs.put("volume", _volume.value.toString())
+    }
+
+    fun tick() {
+        _position.value = PlayerPosition(engine.positionMs(), engine.durationMs)
+    }
+
+    fun currentPositionMs(): Long = if (loaded) engine.positionMs() else _position.value.positionMs
+
+    private fun publish() {
+        _ui.value = PlayerUi(
+            track = items.getOrNull(index)?.track,
+            isPlaying = playWhenReady && loaded && !buffering,
+            isBuffering = playWhenReady && buffering,
+            shuffle = shuffle,
+            repeatMode = repeatMode,
+            queue = items.map { it.track },
+            queueAuto = items.map { it.auto },
+            queueIndex = index,
+            error = error,
+        )
+    }
+
+    // ---- Queue -------------------------------------------------------------------------
+
+    fun play(all: List<Track>, startIndex: Int = 0, shuffle: Boolean = false, asVideo: Boolean = false) {
+        if (all.isEmpty()) return
+        val start = all.getOrNull(startIndex.coerceIn(all.indices))
+        if (start != null && c.store.isUnavailable(start.id)) {
+            android.widget.Toast.makeText(null, tr("\"${start.title}\" tidak ada di YouTube Music. Pilih sumbernya lewat menu ⋮.", "\"${start.title}\" isn't on YouTube Music. Choose a source from the ⋮ menu."),
+                android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        val tracks = all.filterNot { c.store.isUnavailable(it.id) }
+        if (tracks.isEmpty()) return
+        tracks.forEach { c.trackRegistry[it.id] = it }
+        items.clear()
+        tracks.forEachIndexed { i, t -> items += Item(t, auto = false, userQueued = false, seq = i.toDouble()) }
+        index = (if (start != null) tracks.indexOf(start) else 0).coerceAtLeast(0)
+        this.shuffle = shuffle
+        if (shuffle) shuffleUpcoming()
+        playWhenReady = true
+        startCurrent(0)
+    }
+
+    /** "Tambahkan ke antrean": after the songs you queued before, right after the current song. */
+    fun addToQueue(track: Track) {
+        c.trackRegistry[track.id] = track
+        if (items.isEmpty()) {
+            items += Item(track, auto = false, userQueued = true, seq = 0.0)
+            index = 0; playWhenReady = true
+            startCurrent(0)
+            return
+        }
+        // Your songs replace the Autoplay ones.
+        removeAutoAfterCurrent()
+        var at = index + 1
+        while (at < items.size && items[at].userQueued) at++
+        val before = items[at - 1].seq
+        val after = items.getOrNull(at)?.seq ?: (before + 2)
+        items.add(at, Item(track, auto = false, userQueued = true, seq = (before + after) / 2))
+        publish()
+        prefetch()
+    }
+
+    fun removeAt(i: Int) {
+        if (i !in items.indices || i == index) return
+        items.removeAt(i)
+        if (i < index) index--
+        publish()
+        checkAutoplay()
+    }
+
+    fun skipToIndex(i: Int) {
+        if (i !in items.indices) return
+        index = i
+        playWhenReady = true
+        startCurrent(0)
+    }
+
+    fun toggleShuffle() {
+        shuffle = !shuffle
+        if (shuffle) shuffleUpcoming()
+        else {
+            val current = items.getOrNull(index)
+            items.sortBy { it.seq }
+            index = items.indexOf(current).coerceAtLeast(0)
+        }
+        publish()
+        prefetch()
+    }
+
+    /** Songs after the current one in random order; the current song stays where it is. */
+    private fun shuffleUpcoming() {
+        val current = items.getOrNull(index) ?: return
+        val rest = items.filter { it !== current }.shuffled()
+        items.clear()
+        items += current
+        items += rest
+        index = 0
+    }
+
+    fun cycleRepeat() {
+        repeatMode = when (repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        publish()
+    }
+
+    fun setVideoMode(enabled: Boolean) = Unit
+
+    // ---- Transport ---------------------------------------------------------------------
+
+    fun togglePlay() {
+        if (items.isEmpty()) return
+        if (playWhenReady && loaded) { pause(); return }
+        if (!loaded) { playWhenReady = true; startCurrent(_position.value.positionMs); return }
+        resume()
+    }
+
+    fun pause() {
+        if (!playWhenReady) return
+        playWhenReady = false
+        engine.pause()
+        waitJob?.cancel()
+        tick()
+        publish()
+    }
+
+    fun resume() {
+        if (items.isEmpty()) return
+        if (!loaded) { playWhenReady = true; startCurrent(_position.value.positionMs); return }
+        if (playWhenReady) return
+        playWhenReady = true
+        error = null
+        engine.play()
+        publish()
+    }
+
+    fun next() {
+        if (items.isEmpty()) return
+        val n = when {
+            index + 1 < items.size -> index + 1
+            repeatMode == Player.REPEAT_MODE_ALL -> 0
+            else -> return
+        }
+        index = n
+        startCurrent(0)
+    }
+
+    /** Back to the start of the song after 3 s, otherwise the previous song. */
+    fun previous() {
+        if (items.isEmpty()) return
+        if (currentPositionMs() > 3000 || index == 0) { seekTo(0); return }
+        index--
+        startCurrent(0)
+    }
+
+    fun seekTo(ms: Long) {
+        _position.value = _position.value.copy(positionMs = ms)
+        if (loaded) engine.seekTo(ms)
+    }
+
+    // ---- Loading -------------------------------------------------------------------------
+
+    private val played = LinkedHashSet<String>()
+
+    /** Fetch the current song's audio (cached / downloaded files are instant) and play it. */
+    private fun startCurrent(startMs: Long) {
+        val item = items.getOrNull(index) ?: return
+        val track = item.track
+        loadJob?.cancel()
+        waitJob?.cancel()
+        engine.stop()
+        loaded = false
+        buffering = true
+        error = null
+        _position.value = PlayerPosition(startMs, track.durationMs.takeIf { it > 0 } ?: 0)
+        onTransition(track)
+        publish()
+        loadJob = c.appScope.launch {
+            val file = runCatching { withContext(Dispatchers.IO) { c.audioFiles.fileFor(track) } }
+            if (items.getOrNull(index)?.track?.id != track.id) return@launch
+            file.onSuccess { f ->
+                engine.load(f, startMs, playWhenReady, object : AudioEngine.Listener {
+                    override fun onReady(durationMs: Long) = onMain {
+                        loaded = true; buffering = false; failuresInRow = 0
+                        _position.value = PlayerPosition(startMs, durationMs)
+                        publish()
+                    }
+                    override fun onEnded() = onMain { songEnded() }
+                    override fun onError(message: String) = onMain { failed(track, Exception(message)) }
+                })
+            }.onFailure { failed(track, it) }
+        }
+        prefetch()
+    }
+
+    private fun onMain(block: () -> Unit) { c.appScope.launch { block() } }
+
+    private fun onTransition(track: Track) {
+        c.store.addRecent(track)
+        c.store.addHistory(track)
+        played.remove(track.id); played.add(track.id)
+        if (played.size > 500) played.remove(played.first())
+        checkAutoplay()
+    }
+
+    private fun songEnded() {
+        when {
+            repeatMode == Player.REPEAT_MODE_ONE -> { engine.seekTo(0); engine.play() }
+            index + 1 < items.size -> { index++; startCurrent(0) }
+            repeatMode == Player.REPEAT_MODE_ALL -> { index = 0; startCurrent(0) }
+            else -> {
+                // End of everything: stay on the last song, ready to play again from the start.
+                playWhenReady = false
+                loaded = false
+                _position.value = PlayerPosition(0, _position.value.durationMs)
+                publish()
+            }
+        }
+    }
+
+    /**
+     * No internet: keep the song and retry every 10 s (up to 15 minutes) while you still want
+     * it to play. Any other problem: skip to the next song, but stop after 3 failures in a row.
+     */
+    private fun failed(track: Track, e: Throwable) {
+        if (e is kotlinx.coroutines.CancellationException) return
+        buffering = false
+        loaded = false
+        c.resolver.invalidate(track.id)
+        val chain = generateSequence(e) { it.cause }.take(12).toList()
+        val network = chain.any { it is java.net.UnknownHostException || it is java.net.ConnectException || it is java.net.SocketTimeoutException || it is java.net.NoRouteToHostException }
+        val notOnYouTube = chain.any { it is NotOnYouTubeMusic }
+        if (network && playWhenReady) {
+            error = tr("Menunggu sinyal internet… lagu dilanjutkan otomatis", "Waiting for internet… the song will continue by itself")
+            publish()
+            val resumeAt = _position.value.positionMs
+            waitJob = c.appScope.launch {
+                val until = System.currentTimeMillis() + 15 * 60_000L
+                while (System.currentTimeMillis() < until) {
+                    delay(10_000)
+                    if (!playWhenReady) return@launch
+                    if (items.getOrNull(index)?.track?.id == track.id) { startCurrent(resumeAt); return@launch }
+                }
+            }
+            return
+        }
+        error = tr("Gagal memutar: ", "Can't play: ") + (e.message ?: "")
+        failuresInRow++
+        if (!notOnYouTube) c.store.forgetMatch(track.id)
+        if (failuresInRow < 3 && index + 1 < items.size && playWhenReady) {
+            publish()
+            index++
+            startCurrent(0)
+        } else {
+            playWhenReady = false
+            publish()
+        }
+    }
+
+    /** The next 2 songs are fetched while this one plays, so "next" starts at once. */
+    private fun prefetch() {
+        val next = items.drop(index + 1).take(2).map { it.track }.filterNot { c.downloads.isDownloaded(it.id) }
+        if (next.isEmpty()) return
+        c.appScope.launch(Dispatchers.IO) {
+            next.forEach { runCatching { c.audioFiles.fileFor(it) } }
+        }
+    }
+
+    // ---- Autoplay (same rules as the Android app) -----------------------------------------
+
+    private var fetching: Job? = null
+
+    private fun removeAutoAfterCurrent() {
+        for (i in items.indices.reversed()) if (i > index && items[i].auto) items.removeAt(i)
+    }
+
+    /** Nothing of yours after the current song: add similar songs (topped up when 5 or fewer are left). */
+    private fun checkAutoplay() {
+        if (!c.store.state.value.settings.autoplay || items.isEmpty()) return
+        val after = items.drop(index + 1)
+        if (after.any { !it.auto }) return
+        if (after.count { it.auto } > 5) return
+        if (fetching?.isActive == true) return
+        val seed = items.getOrNull(index)?.track ?: return
+        val exclude = HashSet(played + items.map { it.track.id })
+        fetching = c.appScope.launch {
+            val seedVideo = withContext(Dispatchers.IO) {
+                if (seed.isYouTube) seed.sourceId
+                else c.store.state.value.matches[seed.id] ?: runCatching { c.resolver.resolve(seed.id, hq = true).matchedVideoId }.getOrNull()
+            } ?: return@launch
+            val songs = runCatching { c.youtubeMusic.similarSongs(seedVideo, seed.artists.firstOrNull(), exclude) }
+                .getOrDefault(emptyList())
+                .filter { it.id !in exclude }
+            if (songs.isEmpty()) return@launch
+            if (items.drop(index + 1).any { !it.auto }) return@launch
+            songs.forEach { c.trackRegistry[it.id] = it }
+            var seq = (items.maxOfOrNull { it.seq } ?: 0.0) + 1
+            songs.forEach { items += Item(it, auto = true, userQueued = false, seq = seq++) }
+            publish()
+            prefetch()
+        }
+    }
+}

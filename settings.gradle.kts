@@ -18,3 +18,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "Nocturne"
 include(":app")
+// Windows version (Compose for Desktop): shares the app's data layer and screens.
+include(":desktop")

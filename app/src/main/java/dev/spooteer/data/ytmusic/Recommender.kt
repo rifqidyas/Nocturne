@@ -140,7 +140,7 @@ class Recommender(
         runCatching {
             val tmp = java.io.File(f.parentFile, f.name + ".tmp")
             tmp.writeText(json.encodeToString(Saved.serializer(), Saved(System.currentTimeMillis(), language, feed)))
-            tmp.renameTo(f)
+            dev.spooteer.data.local.replaceFile(tmp, f)
         }
     }
 

@@ -179,11 +179,9 @@ private fun SpColorsProvider(colors: SpColors, content: @Composable () -> Unit) 
 fun SpooteerTheme(mode: ThemeMode = ThemeMode.SYSTEM, dynamic: Boolean = false, content: @Composable () -> Unit) {
     val dark = mode.isDark()
     val base = if (dark) DarkSpColors else LightSpColors
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val colors = if (dynamic && android.os.Build.VERSION.SDK_INT >= 31) {
-        remember(dark, context) { dynamicSpColors(base, context) }
-    } else base
-    CompositionLocalProvider(LocalDynamicColors provides (dynamic && android.os.Build.VERSION.SDK_INT >= 31)) {
+    val useDynamic = dynamic && dynamicColorsSupported()
+    val colors = if (useDynamic) rememberDynamicSpColors(base) else base
+    CompositionLocalProvider(LocalDynamicColors provides useDynamic) {
         SpColorsProvider(colors, content)
     }
 }
@@ -192,36 +190,11 @@ fun SpooteerTheme(mode: ThemeMode = ThemeMode.SYSTEM, dynamic: Boolean = false, 
 val LocalDynamicColors = staticCompositionLocalOf { false }
 
 /**
- * Material You: accents, glow and card tints from the wallpaper (Android 12+), while the
- * background keeps Nocturne's soft black / near-white so text stays readable.
- */
-@androidx.annotation.RequiresApi(31)
-private fun dynamicSpColors(base: SpColors, context: android.content.Context): SpColors {
-    val s = if (base.isDark) androidx.compose.material3.dynamicDarkColorScheme(context)
-    else androidx.compose.material3.dynamicLightColorScheme(context)
-    return base.copy(
-        accent = s.primary,
-        accentDark = if (base.isDark) s.primaryContainer else s.onPrimaryContainer,
-        onAccent = s.onPrimary,
-        aqua = s.tertiary,
-        elevated = if (base.isDark) s.surfaceContainer else s.surfaceContainerLow,
-        card = if (base.isDark) s.surfaceContainerHigh else s.surfaceContainer,
-        cardHigh = if (base.isDark) s.surfaceContainerHighest else s.surfaceContainerHigh,
-        divider = s.outlineVariant,
-        glow = if (base.isDark) listOf(s.primary.copy(alpha = 0.30f), s.tertiary.copy(alpha = 0.12f), Color.Transparent)
-        else listOf(s.primaryContainer.copy(alpha = 0.85f), s.tertiaryContainer.copy(alpha = 0.45f), Color.Transparent),
-    )
-}
-
-/**
  * Now Playing and the mini player sit on dark artwork-tinted backgrounds, so
  * they always use light-on-dark colors (as in most streaming apps), even in light mode.
  */
 @Composable
 fun ForceDarkColors(content: @Composable () -> Unit) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val colors = if (LocalDynamicColors.current && android.os.Build.VERSION.SDK_INT >= 31) {
-        remember(context) { dynamicSpColors(DarkSpColors, context) }
-    } else DarkSpColors
+    val colors = if (LocalDynamicColors.current) rememberDynamicSpColors(DarkSpColors) else DarkSpColors
     SpColorsProvider(colors, content)
 }

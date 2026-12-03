@@ -41,12 +41,17 @@ import dev.spooteer.i18n.tr
 import dev.spooteer.ui.components.CoverArt
 import dev.spooteer.ui.theme.Sp
 
-/** "Tambahkan ke playlist": your playlists made in Nocturne, plus "New playlist". */
+/**
+ * "Tambahkan ke playlist": "New playlist", then your playlists made in Nocturne, then the ones
+ * imported (e.g. from Spotify). Songs added to an imported playlist stay when it is refreshed.
+ */
 @Composable
 fun PlaylistPickerDialog(tracks: List<Track>, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val c = context.container
-    val playlists = c.store.state.collectAsStateWithLifecycle().value.playlists.filter { it.source == LocalStore.SOURCE_WAVE }
+    val all = c.store.state.collectAsStateWithLifecycle().value.playlists
+    val own = all.filter { it.source == LocalStore.SOURCE_WAVE }
+    val imported = all.filter { it.source != LocalStore.SOURCE_WAVE }
     var creating by remember { mutableStateOf(false) }
 
     fun addTo(id: String, name: String) {
@@ -84,21 +89,35 @@ fun PlaylistPickerDialog(tracks: List<Track>, onDismiss: () -> Unit) {
                         Text(tr("Playlist baru", "New playlist"), style = MaterialTheme.typography.titleSmall)
                     }
                 }
-                items(playlists, key = { it.id }) { p ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { addTo(p.id, p.name) }.padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CoverArt(p.artworkUrl ?: p.tracks.firstOrNull()?.artworkUrl, 48.dp, shape = RoundedCornerShape(10.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                            Text(tr("${p.tracks.size} lagu", "${p.tracks.size} songs"), style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+                if (own.isNotEmpty() && imported.isNotEmpty()) item(key = "h-own") { Section(tr("Playlist kamu", "Your playlists")) }
+                items(own, key = { it.id }) { p -> PickRow(p, tr("${p.tracks.size} lagu", "${p.tracks.size} songs")) { addTo(p.id, p.name) } }
+                if (imported.isNotEmpty()) item(key = "h-imported") { Section(tr("Diimpor", "Imported")) }
+                items(imported, key = { it.id }) { p ->
+                    PickRow(p, tr("Dari ${p.source} · ${p.tracks.size} lagu", "From ${p.source} · ${p.tracks.size} songs")) { addTo(p.id, p.name) }
                 }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(tr("Tutup", "Close"), color = Sp.Accent) } },
     )
+}
+
+@Composable
+private fun Section(text: String) = Text(
+    text, style = MaterialTheme.typography.labelMedium, color = Sp.TextDim,
+    modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+)
+
+@Composable
+private fun PickRow(p: dev.spooteer.data.model.LocalPlaylist, subtitle: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CoverArt(p.artworkUrl ?: p.tracks.firstOrNull()?.artworkUrl, 48.dp, shape = RoundedCornerShape(10.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            Text(subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }

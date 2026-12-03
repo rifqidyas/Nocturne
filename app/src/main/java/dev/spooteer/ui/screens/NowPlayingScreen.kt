@@ -1,6 +1,5 @@
 package dev.spooteer.ui.screens
 
-import android.view.SurfaceView
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -90,7 +89,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import coil3.compose.AsyncImage
@@ -292,7 +290,7 @@ fun NowPlayingScreen(
         // almost nothing (a GPU blur of a full-screen image is heavy on slower phones).
         if (!lite) Crossfade(track.artworkUrl, label = "bg") { url ->
             AsyncImage(
-                coil3.request.ImageRequest.Builder(context).data(url).size(32).build(), null,
+                coil3.request.ImageRequest.Builder(coil3.compose.LocalPlatformContext.current).data(url).size(32).build(), null,
                 contentScale = ContentScale.Crop, filterQuality = androidx.compose.ui.graphics.FilterQuality.Low,
                 modifier = Modifier.fillMaxWidth().fillMaxHeight(0.62f).graphicsLayer { alpha = 0.55f },
             )
@@ -480,23 +478,8 @@ private fun FullscreenLyrics(
     ui: PlayerUi, player: PlayerController, tint: androidx.compose.runtime.State<Color>,
     settings: dev.spooteer.data.local.AppSettings, onClose: () -> Unit,
 ) {
-    val view = androidx.compose.ui.platform.LocalView.current
-    DisposableEffect(Unit) {
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = false }
-    }
-    // "Sembunyikan status bar": clock and battery hide while the lyrics fill the screen
-    // (a swipe from the top shows them for a moment).
-    val hideBar = settings.hideStatusBarInLyrics
-    DisposableEffect(hideBar) {
-        val window = (view.context as? android.app.Activity)?.window
-        val controller = window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) }
-        if (hideBar && controller != null) {
-            controller.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller.hide(androidx.core.view.WindowInsetsCompat.Type.statusBars())
-        }
-        onDispose { controller?.show(androidx.core.view.WindowInsetsCompat.Type.statusBars()) }
-    }
+    // Screen stays on; "Sembunyikan status bar" hides the clock and battery meanwhile.
+    LyricsScreenMode(hideStatusBar = settings.hideStatusBarInLyrics)
     val bg = Sp.Bg
     Box(Modifier.fillMaxSize().drawBehind { drawRect(Brush.verticalGradient(listOf(lerpDark(tint.value), bg, bg))) }) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -623,21 +606,6 @@ private fun SongVideoToggle(video: Boolean, onSelect: (Boolean) -> Unit, modifie
             ) { Text(label, color = if (selected) Color.Black else Color.White, style = MaterialTheme.typography.labelLarge) }
         }
     }
-}
-
-/** The video track is only decoded while this surface is on screen. */
-@Composable
-private fun VideoSurface(player: PlayerController) {
-    val context = LocalContext.current
-    val view = remember { SurfaceView(context) }
-    DisposableEffect(view) {
-        player.attachVideo(view)
-        onDispose { player.detachVideo(view) }
-    }
-    AndroidView(
-        factory = { view },
-        modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(Color.Black),
-    )
 }
 
 @Composable

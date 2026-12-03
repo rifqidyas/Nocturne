@@ -78,7 +78,7 @@ fun ImportScreen(nav: NavHostController) {
                     placeholder = { Text("https://open.spotify.com/playlist/…") },
                     shape = RoundedCornerShape(12.dp),
                     colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Sp.Accent, focusedLabelColor = Sp.Accent, cursorColor = Sp.Accent),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp).textEntry(),
                 )
                 Button(
                     enabled = !busy && link.isNotBlank(),

@@ -125,7 +125,7 @@ class LocalStore(context: Context) {
                 val snapshot = _state.value
                 val tmp = File(file.parentFile, file.name + ".tmp")
                 tmp.writeText(json.encodeToString(LocalState.serializer(), snapshot))
-                tmp.renameTo(file) // atomic replace, no half-written state on crash
+                replaceFile(tmp, file) // atomic replace, no half-written state on crash
             }
         }
     }
@@ -199,9 +199,17 @@ class LocalStore(context: Context) {
             ?: s.playlists.firstNotNullOfOrNull { p -> p.tracks.firstOrNull { it.id == id } }
     }
 
-    /** Adds or replaces (same id) a local playlist, e.g. a re-import from Spotify. */
+    /**
+     * Adds or replaces (same id) a local playlist, e.g. a re-import from Spotify. Songs you added
+     * to it in Nocturne stay, after the imported ones.
+     */
     fun savePlaylist(p: dev.spooteer.data.model.LocalPlaylist) = update { s ->
-        s.copy(playlists = listOf(p) + s.playlists.filterNot { it.id == p.id })
+        val old = s.playlists.firstOrNull { it.id == p.id }
+        val mine = old?.added.orEmpty().toSet()
+        val have = p.tracks.mapTo(HashSet()) { it.id }
+        val keep = old?.tracks.orEmpty().filter { it.id in mine && it.id !in have }
+        val merged = if (keep.isEmpty()) p else p.copy(tracks = p.tracks + keep, added = keep.map { it.id })
+        s.copy(playlists = listOf(merged) + s.playlists.filterNot { it.id == p.id })
     }
 
     fun deletePlaylist(id: String) = update { s -> s.copy(playlists = s.playlists.filterNot { it.id == id }) }
@@ -225,7 +233,10 @@ class LocalStore(context: Context) {
                     val have = p.tracks.mapTo(HashSet()) { it.id }
                     val new = tracks.filter { it.id !in have }
                     added = new.isNotEmpty()
-                    p.copy(tracks = p.tracks + new)
+                    p.copy(
+                        tracks = p.tracks + new,
+                        added = if (p.source == SOURCE_WAVE) p.added else p.added + new.map { it.id },
+                    )
                 }
             })
         }
@@ -234,7 +245,8 @@ class LocalStore(context: Context) {
 
     fun removeFromPlaylist(playlistId: String, index: Int) = update { s ->
         s.copy(playlists = s.playlists.map { p ->
-            if (p.id != playlistId || index !in p.tracks.indices) p else p.copy(tracks = p.tracks.filterIndexed { i, _ -> i != index })
+            if (p.id != playlistId || index !in p.tracks.indices) p
+            else p.copy(tracks = p.tracks.filterIndexed { i, _ -> i != index }, added = p.added - p.tracks[index].id)
         })
     }
 
@@ -326,4 +338,15 @@ class LocalStore(context: Context) {
             return next.entries.sortedByDescending { Taste.weight(it.value, now) }.take(MAX_PLAYS).associate { it.key to it.value }
         }
     }
+}
+
+/**
+ * Moves [tmp] over [target] in one step. File.renameTo can't replace an existing file on
+ * Windows (the Windows version shares this code), so use NIO's move instead.
+ */
+fun replaceFile(tmp: File, target: File) {
+    java.nio.file.Files.move(
+        tmp.toPath(), target.toPath(),
+        java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+    )
 }

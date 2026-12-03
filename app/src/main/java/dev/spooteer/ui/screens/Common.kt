@@ -67,7 +67,8 @@ class ScreenDataStore : ViewModel() {
 @Suppress("UNCHECKED_CAST")
 @Composable
 fun <T> rememberLoad(vararg key: Any?, block: suspend () -> T): Pair<State<Load<T>>, () -> Unit> {
-    val store: ScreenDataStore = viewModel()
+    // Explicit initializer: the Windows version can't create ViewModels by reflection.
+    val store: ScreenDataStore = viewModel { ScreenDataStore() }
     val latest = rememberUpdatedState(block)
     val k = key.joinToString("|")
     val entry = remember(store, k) { store.entry(k) { latest.value() } }
@@ -80,7 +81,7 @@ fun <T> rememberLoad(vararg key: Any?, block: suspend () -> T): Pair<State<Load<
 fun <T> rememberRefreshableLoad(
     vararg key: Any?, fresh: suspend () -> T, block: suspend () -> T,
 ): Triple<State<Load<T>>, () -> Unit, suspend () -> Unit> {
-    val store: ScreenDataStore = viewModel()
+    val store: ScreenDataStore = viewModel { ScreenDataStore() }
     val latest = rememberUpdatedState(block)
     val latestFresh = rememberUpdatedState(fresh)
     val k = key.joinToString("|")

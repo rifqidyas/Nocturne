@@ -1,0 +1,148 @@
+package dev.spooteer.ui.desktop
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.spooteer.data.model.Track
+import dev.spooteer.download.DlState
+import dev.spooteer.i18n.tr
+import dev.spooteer.ui.components.CoverArt
+import dev.spooteer.ui.components.LikeButton
+import dev.spooteer.ui.components.TrackMenuAction
+import dev.spooteer.ui.components.formatTime
+import dev.spooteer.ui.theme.Sp
+
+/** Column titles above a [TrackLine] list. */
+@Composable
+fun TrackHeader(showAlbum: Boolean = true, modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        val style = Modifier
+        Text("#", color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = style.width(34.dp))
+        Spacer(Modifier.width(58.dp))
+        Text(tr("JUDUL", "TITLE"), color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(2.2f))
+        if (showAlbum) Text("ALBUM", color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1.3f).padding(start = 14.dp))
+        Spacer(Modifier.width(36.dp + 36.dp + 32.dp))
+        Text(tr("DURASI", "TIME"), color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.End, modifier = Modifier.width(52.dp))
+    }
+}
+
+/**
+ * One song in a desktop list: number, cover, title/artist, album, offline dot, like, ⋯ and length.
+ * Click plays, right click (or ⋯) opens the song's menu.
+ */
+@Composable
+fun TrackLine(
+    track: Track,
+    number: Int?,
+    isCurrent: Boolean,
+    downloadState: DlState?,
+    actions: List<TrackMenuAction>,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showAlbum: Boolean = true,
+    showArt: Boolean = true,
+    unavailable: Boolean = false,
+    leading: (@Composable () -> Unit)? = null,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Row(
+            Modifier.fillMaxWidth()
+                .hoverBg(RoundedCornerShape(14.dp), selected = if (menu) Dk.Selected else null)
+                .clickable(onClick = onClick)
+                .onRightClick { menu = true }
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+                .then(if (unavailable) Modifier.alpha(0.45f) else Modifier),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (leading != null) leading()
+            else if (number != null) Text(
+                if (isCurrent) "♪" else "$number",
+                color = if (isCurrent) Sp.Accent else Dk.Muted, fontFamily = InterFont, fontSize = 15.sp,
+                modifier = Modifier.width(34.dp),
+            )
+            if (showArt) {
+                CoverArt(track.artworkUrl, 44.dp, shape = RoundedCornerShape(12.dp))
+                Spacer(Modifier.width(14.dp))
+            }
+            Column(Modifier.weight(2.2f)) {
+                Text(
+                    track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    color = if (isCurrent) Sp.Accent else Sp.Text,
+                )
+                Text(
+                    when {
+                        unavailable -> tr("Tidak ada di YouTube Music", "Not on YouTube Music") + " • ${track.artistLine}"
+                        track.video -> "Video • ${track.artistLine}"
+                        else -> track.artistLine
+                    },
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = Dk.Muted,
+                )
+            }
+            if (showAlbum) Text(
+                track.album.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = Dk.Muted,
+                modifier = Modifier.weight(1.3f).padding(start = 14.dp),
+            )
+            Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) { OfflineDot(downloadState) }
+            LikeButton(track, Modifier.size(36.dp))
+            MoreButtonFor(actions) { menu = it }
+            Text(
+                if (track.durationMs > 0) formatTime(track.durationMs) else "", fontSize = 13.sp, color = Dk.Muted,
+                textAlign = TextAlign.End, modifier = Modifier.width(52.dp),
+            )
+        }
+        Box(Modifier.align(Alignment.CenterEnd).padding(end = 60.dp)) { TrackMenu(menu, actions) { menu = false } }
+    }
+}
+
+@Composable
+private fun MoreButtonFor(actions: List<TrackMenuAction>, onOpen: (Boolean) -> Unit) {
+    if (actions.isEmpty()) { Spacer(Modifier.width(32.dp)); return }
+    DkIconButton(
+        androidx.compose.material.icons.Icons.Default.MoreHoriz, tr("Opsi lainnya", "More options"),
+        { onOpen(true) }, size = 32.dp, iconSize = 18.dp,
+    )
+}
+
+/** Blue dot = saved offline; spinner while downloading; empty ring otherwise. */
+@Composable
+fun OfflineDot(state: DlState?) {
+    when (state) {
+        DlState.DONE -> Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF00A9FF)))
+        DlState.DOWNLOADING, DlState.QUEUED -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = Sp.Accent)
+        else -> Spacer(Modifier.size(10.dp))
+    }
+}
+
+@Composable
+fun Gap(h: Int) = Spacer(Modifier.size(h.dp))
+
+val RowGap = Arrangement.spacedBy(2.dp)

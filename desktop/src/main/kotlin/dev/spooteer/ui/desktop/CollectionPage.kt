@@ -1,0 +1,321 @@
+package dev.spooteer.ui.desktop
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavHostController
+import dev.spooteer.container
+import dev.spooteer.data.local.LocalStore
+import dev.spooteer.data.model.CollectionDetail
+import dev.spooteer.data.model.CollectionRef
+import dev.spooteer.data.model.CollectionType
+import dev.spooteer.data.model.Track
+import dev.spooteer.desktop.Toasts
+import dev.spooteer.download.DlState
+import dev.spooteer.i18n.tr
+import dev.spooteer.playback.PlayerController
+import dev.spooteer.ui.components.ErrorBox
+import dev.spooteer.ui.components.LoadingBox
+import dev.spooteer.ui.navigation.openCollection
+import dev.spooteer.ui.screens.Load
+import dev.spooteer.ui.screens.PlaylistNameDialog
+import dev.spooteer.ui.screens.TrackPlace
+import dev.spooteer.ui.screens.rememberLoad
+import dev.spooteer.ui.screens.textEntry
+import dev.spooteer.ui.screens.trackActions
+import dev.spooteer.ui.theme.Sp
+import kotlinx.coroutines.launch
+
+/** A playlist, album or artist: the details on the left, the songs on the right. */
+@Composable
+fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostController) {
+    val context = LocalContext.current
+    val c = context.container
+    val local by c.store.state.collectAsStateWithLifecycle()
+    val dl by c.downloads.states.collectAsStateWithLifecycle()
+    val ui by player.ui.collectAsStateWithLifecycle()
+
+    val isLocal = ref.kind == CollectionType.LIKED || ref.id.startsWith(CollectionRef.LOCAL_PLAYLIST)
+    val (remote, retry) = rememberLoad("collection", ref.id) {
+        when {
+            isLocal -> null
+            ref.id.startsWith(Track.SP) -> error(tr("Album Spotify lama ini tidak didukung lagi. Impor ulang lewat link.",
+                "This old Spotify album isn't supported any more. Import it again by link."))
+            else -> c.youtubeMusic.collection(ref)
+        }
+    }
+    val localPlaylist = local.playlists.firstOrNull { CollectionRef.LOCAL_PLAYLIST + it.id == ref.id }
+    val detail: Load<CollectionDetail> = when {
+        ref.kind == CollectionType.LIKED -> Load.Ok(CollectionDetail(ref, tr("Lagu yang kamu sukai", "Songs you like"), local.liked))
+        ref.id.startsWith(CollectionRef.LOCAL_PLAYLIST) ->
+            if (localPlaylist == null) Load.Err(tr("Playlist sudah dihapus", "Playlist was deleted"))
+            else Load.Ok(CollectionDetail(localPlaylist.ref(),
+                if (localPlaylist.source == LocalStore.SOURCE_WAVE) tr("Playlist buatanmu", "Your playlist") else tr("Diimpor dari ${localPlaylist.source}", "Imported from ${localPlaylist.source}"),
+                localPlaylist.tracks))
+        else -> when (val r = remote.value) {
+            is Load.Ok -> r.data?.let { Load.Ok(it) } ?: Load.Loading
+            is Load.Err -> r
+            Load.Loading -> Load.Loading
+        }
+    }
+    LaunchedEffect(ref.id) {
+        val p = localPlaylist ?: return@LaunchedEffect
+        if (p.tracks.any { it.artworkUrl == null && it.id.startsWith(Track.SP) }) c.appScope.launch { c.spotifyLinkImporter.fillArtwork(p.id) }
+        c.appScope.launch {
+            runCatching { c.trackMatcher.matchPlaylist(p.id) }
+            c.downloads.recheckSpotifyDownloads()
+        }
+    }
+    val progressMap by c.trackMatcher.progress.collectAsStateWithLifecycle()
+    val matchProgress = localPlaylist?.let { progressMap[it.id] }
+    val tracks = (detail as? Load.Ok)?.data?.tracks.orEmpty()
+    val thisActive = ui.track != null && tracks.any { it.id == ui.track?.id }
+    val playingThis = thisActive && (ui.isPlaying || ui.isBuffering)
+    val title = localPlaylist?.name ?: (detail as? Load.Ok)?.data?.ref?.title ?: ref.title
+    val own = localPlaylist?.source == LocalStore.SOURCE_WAVE
+    var filter by remember(ref.id) { mutableStateOf("") }
+    var renaming by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
+    val totalMs = tracks.sumOf { it.durationMs }
+    val offline = tracks.count { dl[it.id] == DlState.DONE }
+
+    Row(Modifier.fillMaxSize()) {
+        // ---- Left: cover, name, actions ----------------------------------------------
+        Column(
+            Modifier.width(320.dp).fillMaxHeight().smoothVerticalScroll()
+                .padding(start = 32.dp, end = 20.dp, top = 20.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            DkIconButton(Icons.AutoMirrored.Filled.ArrowBack, tr("Kembali", "Back"), { nav.popBackStack() })
+            val artRef = ref.copy(artworkUrl = ref.artworkUrl ?: (detail as? Load.Ok)?.data?.ref?.artworkUrl)
+            RefArt(artRef, 256.dp, radius = 28.dp)
+            Text(
+                when (ref.kind) {
+                    CollectionType.ALBUM -> "Album"
+                    CollectionType.ARTIST -> tr("Artis", "Artist")
+                    else -> (detail as? Load.Ok)?.data?.description?.takeIf { it.isNotBlank() && it.length < 40 }?.let { "Playlist · $it" } ?: "Playlist"
+                },
+                color = if (Sp.isDark) androidx.compose.ui.graphics.Color(0xFFA0E9FF) else Sp.AccentDark, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold,
+            )
+            Text(title, style = display(32.sp), color = Sp.Text, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull(
+                    tr("${tracks.size} lagu", "${tracks.size} songs"),
+                    if (totalMs > 0) formatLong(totalMs) else null,
+                ).joinToString(" · "),
+                color = Dk.Dim, fontSize = 13.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DkButton(if (playingThis) tr("Jeda", "Pause") else tr("Putar", "Play"),
+                    { if (thisActive) player.togglePlay() else if (tracks.isNotEmpty()) player.play(tracks) },
+                    Modifier.weight(1f), icon = if (playingThis) Icons.Default.Pause else Icons.Default.PlayArrow, kind = BtnKind.PRIMARY, height = 44.dp)
+                DkButton(tr("Acak", "Shuffle"), { if (tracks.isNotEmpty()) player.play(tracks, tracks.indices.random(), shuffle = true) },
+                    Modifier.weight(1f), icon = Icons.Default.Shuffle, height = 44.dp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (localPlaylist != null) {
+                    val byLink = localPlaylist.id.startsWith("spotify-playlist-") || localPlaylist.id.startsWith("spotify-album-")
+                    if (byLink) Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Dk.Soft), contentAlignment = Alignment.Center) {
+                        if (refreshing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Sp.Accent)
+                        else DkIconButton(Icons.Default.Sync, tr("Perbarui dari Spotify", "Update from Spotify"), {
+                            refreshing = true
+                            c.appScope.launch {
+                                runCatching { c.spotifyLinkImporter.refresh(localPlaylist.id) }
+                                    .onSuccess { p ->
+                                        Toasts.show(tr("Diperbarui dari Spotify: ${p.tracks.size} lagu", "Updated from Spotify: ${p.tracks.size} songs"))
+                                        launch { runCatching { c.spotifyLinkImporter.fillArtwork(p.id) } }
+                                        launch { runCatching { c.trackMatcher.matchPlaylist(p.id) } }
+                                    }
+                                    .onFailure { Toasts.show(it.message ?: tr("Gagal memperbarui", "Update failed")) }
+                                refreshing = false
+                            }
+                        }, size = 40.dp, iconSize = 18.dp)
+                    }
+                    if (own) SoftIcon(Icons.Default.Edit, tr("Ganti nama", "Rename")) { renaming = true }
+                    SoftIcon(Icons.Default.DeleteOutline, tr("Hapus playlist", "Delete playlist")) { confirmDelete = true }
+                } else if (!isLocal) {
+                    val saved = local.saved.any { it.id == ref.id }
+                    SoftIcon(if (saved) Icons.Default.CheckCircle else Icons.Default.AddCircleOutline,
+                        if (saved) tr("Tersimpan di pustaka", "Saved in library") else tr("Simpan ke pustaka", "Save to library"),
+                        tint = if (saved) Sp.Accent else Dk.Dim) { c.store.toggleSaved(ref) }
+                }
+            }
+            if (tracks.isNotEmpty()) Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Dk.Panel).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row {
+                    Text("Offline", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Sp.Text, modifier = Modifier.weight(1f))
+                    Text(tr("$offline dari ${tracks.size}", "$offline of ${tracks.size}"), fontSize = 13.sp, color = Dk.Dim)
+                }
+                ThinBar(offline.toFloat() / tracks.size, Modifier.fillMaxWidth(), height = 6.dp)
+                if (offline < tracks.size) DkButton(
+                    tr("Unduh ${tracks.size - offline} lagu", "Download ${tracks.size - offline} songs"),
+                    {
+                        c.downloads.download(tracks, ref.copy(title = title))
+                        Toasts.show(tr("Mengunduh ${tracks.size - offline} lagu", "Downloading ${tracks.size - offline} songs"))
+                    },
+                    Modifier.fillMaxWidth(), icon = Icons.Default.FileDownload, height = 36.dp,
+                )
+            }
+            if (localPlaylist != null && localPlaylist.source == "Spotify") {
+                val ids = localPlaylist.tracks.map { it.id }.distinct()
+                val found = ids.count { it in local.verifiedMatches }
+                val missing = ids.count { it in local.unavailable }
+                Text(
+                    when {
+                        matchProgress?.running == true -> tr("Mencocokkan dengan YouTube Music… ${matchProgress.done}/${matchProgress.total}",
+                            "Matching with YouTube Music… ${matchProgress.done}/${matchProgress.total}")
+                        missing > 0 -> tr("$found lagu cocok. $missing lagu tidak ada di YouTube Music (abu-abu); pilih sumbernya lewat klik kanan → Pilih sumber audio.",
+                            "$found songs matched. $missing aren't on YouTube Music (greyed out); pick a source with right click → Choose audio source.")
+                        found == ids.size -> tr("Semua ${ids.size} lagu cocok dengan rekaman yang sama di YouTube Music.", "All ${ids.size} songs match the same recording on YouTube Music.")
+                        else -> tr("Lagu dicocokkan dengan YouTube Music saat playlist dibuka atau diputar.", "Songs are matched with YouTube Music when the playlist is opened or played.")
+                    } + if (localPlaylist.truncated) tr(" Link Spotify hanya memberi 100 lagu pertama.", " A Spotify link only gives the first 100 songs.") else "",
+                    fontSize = 12.sp, color = Dk.Muted, lineHeight = 17.sp,
+                )
+                if (matchProgress?.running == true && matchProgress.total > 0) ThinBar(matchProgress.done.toFloat() / matchProgress.total, Modifier.fillMaxWidth())
+            }
+        }
+
+        // ---- Right: songs --------------------------------------------------------------
+        val shown = if (filter.isBlank()) tracks.withIndex().toList()
+        else tracks.withIndex().filter { (_, t) -> t.title.contains(filter, true) || t.artistLine.contains(filter, true) || t.album.orEmpty().contains(filter, true) }
+        val isAlbum = ref.kind == CollectionType.ALBUM
+        SmoothLazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(start = 8.dp, end = 32.dp, top = 28.dp, bottom = 64.dp)) {
+            item(key = "tools") {
+                Row(
+                    Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(13.dp)).background(Dk.Panel).padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Search, null, tint = Dk.Muted, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.weight(1f)) {
+                        if (filter.isEmpty()) Text(tr("Cari di daftar ini", "Find in this list"), color = Dk.Muted, fontSize = 13.sp)
+                        BasicTextField(filter, { filter = it }, singleLine = true, textStyle = TextStyle(color = Sp.Text, fontSize = 13.sp),
+                            cursorBrush = SolidColor(Sp.Accent), modifier = Modifier.fillMaxWidth().textEntry())
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                TrackHeader(showAlbum = !isAlbum)
+            }
+            when (detail) {
+                Load.Loading -> item { LoadingBox() }
+                is Load.Err -> item { ErrorBox(detail.message, retry) }
+                is Load.Ok -> {
+                    if (tracks.isEmpty()) item {
+                        ErrorBox(when {
+                            ref.kind == CollectionType.LIKED -> tr("Lagu yang kamu sukai akan muncul di sini.", "Songs you like will show up here.")
+                            own -> tr("Playlist masih kosong. Tambahkan lagu lewat klik kanan → Tambahkan ke playlist.", "This playlist is empty. Add songs with right click → Add to playlist.")
+                            else -> tr("Tidak ada lagu.", "No songs.")
+                        })
+                    }
+                    itemsIndexed(shown, key = { _, iv -> "${iv.index}-${iv.value.id}" }) { _, iv ->
+                        val (i, t) = iv
+                        TrackLine(
+                            t, i + 1, ui.track?.id == t.id, dl[t.id],
+                            actions = trackActions(
+                                context, player, t, dl[t.id],
+                                place = when {
+                                    ref.kind == CollectionType.LIKED -> TrackPlace.Liked
+                                    localPlaylist != null -> TrackPlace.Playlist(localPlaylist.id, i)
+                                    else -> TrackPlace.Anywhere
+                                },
+                            ) { nav.openCollection(it) },
+                            onClick = { player.play(tracks, i) },
+                            showAlbum = !isAlbum, showArt = !isAlbum,
+                            unavailable = t.id in local.unavailable,
+                        )
+                    }
+                    val related = detail.data.related
+                    if (related.isNotEmpty()) item(key = "related") {
+                        Column(Modifier.padding(top = 32.dp)) {
+                            CardRow(if (ref.kind == CollectionType.ARTIST) tr("Diskografi", "Discography") else tr("Lainnya", "More"), related, { nav.openCollection(it) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (renaming && localPlaylist != null) PlaylistNameDialog(
+        tr("Ganti nama playlist", "Rename playlist"), tr("Simpan", "Save"), initial = localPlaylist.name, onDismiss = { renaming = false },
+    ) { name -> c.store.renamePlaylist(localPlaylist.id, name); renaming = false }
+
+    if (confirmDelete && localPlaylist != null) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text(tr("Hapus \"${localPlaylist.name}\"?", "Delete \"${localPlaylist.name}\"?")) },
+        text = { Text(tr("Playlist ini dihapus dari laptop. Lagu yang diunduh tetap ada.", "The playlist is removed from this PC. Downloaded songs stay.")) },
+        confirmButton = {
+            TextButton(onClick = { confirmDelete = false; c.store.deletePlaylist(localPlaylist.id); nav.popBackStack() }) {
+                Text(tr("Hapus", "Delete"), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(tr("Batal", "Cancel")) } },
+        containerColor = Sp.CardHigh,
+    )
+}
+
+@Composable
+private fun SoftIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, tint: androidx.compose.ui.graphics.Color = Dk.Dim, onClick: () -> Unit) {
+    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(Dk.Soft), contentAlignment = Alignment.Center) {
+        DkIconButton(icon, desc, onClick, tint = tint, size = 40.dp, iconSize = 18.dp)
+    }
+}
+
+private fun formatLong(ms: Long): String {
+    val min = ms / 60_000
+    return if (min >= 60) tr("${min / 60} jam ${min % 60} menit", "${min / 60} h ${min % 60} min") else tr("$min menit", "$min min")
+}

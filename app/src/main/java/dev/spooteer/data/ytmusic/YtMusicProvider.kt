@@ -165,7 +165,7 @@ class YtMusicProvider(
             runCatching {
                 val tmp = java.io.File(f.parentFile, f.name + ".tmp")
                 tmp.writeText(diskJson.encodeToString(SavedHome.serializer(), SavedHome(System.currentTimeMillis(), feed)))
-                tmp.renameTo(f)
+                dev.spooteer.data.local.replaceFile(tmp, f)
             }
         }
     }

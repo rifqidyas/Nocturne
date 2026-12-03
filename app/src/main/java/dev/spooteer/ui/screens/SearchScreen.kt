@@ -206,7 +206,7 @@ fun SearchScreen(player: PlayerController, nav: NavHostController) {
     val dl by c.downloads.states.collectAsStateWithLifecycle()
     val history = c.store.state.collectAsStateWithLifecycle().value.searchHistory
     val listState = rememberLazyListState()
-    val pagers: SearchPagers = viewModel()
+    val pagers: SearchPagers = viewModel { SearchPagers() }
     // Genre cover photos: saved ones at once, then refreshed (at most weekly) in the background.
     var genreArt by remember { mutableStateOf(c.genreArt.cached()) }
     LaunchedEffect(Unit) {
@@ -292,7 +292,7 @@ fun SearchScreen(player: PlayerController, nav: NavHostController) {
                     focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
                     cursorColor = Color.Black,
                 ),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = Dim.ScreenPad)
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Dim.ScreenPad).textEntry()
                     .focusRequester(fieldFocus).onFocusChanged {
                         // Leaving the field without searching puts the last search back (like YouTube).
                         if (focused && !it.isFocused) query = submitted

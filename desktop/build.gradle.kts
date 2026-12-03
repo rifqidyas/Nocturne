@@ -1,0 +1,145 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+plugins {
+    id("org.jetbrains.kotlin.jvm")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
+    id("org.jetbrains.compose")
+}
+
+/** Same version as the Android app (app/build.gradle.kts). */
+val nocturneVersion = "1.2.1"
+
+/**
+ * The Android app's sources that run unchanged on Windows (data layer, most screens).
+ * Files tied to Android (player service, downloads, WebView login, music recognition, â€¦)
+ * are left out; desktop/src has the Windows versions under different file names.
+ */
+val sharedAndroidOnly = listOf(
+    "dev/spooteer/SpooteerApp.kt",
+    "dev/spooteer/MainActivity.kt",
+    "dev/spooteer/AppContainer.kt",
+    "dev/spooteer/playback/**",
+    "dev/spooteer/download/**",
+    "dev/spooteer/data/recognize/MicListener.kt",
+    // "Dengar bareng" is not part of the Windows app (DesktopTogether.kt hides the Home button).
+    "dev/spooteer/data/together/**",
+    "dev/spooteer/ui/screens/ListenTogetherScreen.kt",
+    "dev/spooteer/data/update/**",
+    "dev/spooteer/data/local/PlainStore.kt",
+    "dev/spooteer/data/local/SecureStore.kt",
+    "dev/spooteer/ui/navigation/**",
+    "dev/spooteer/ui/screens/RecognizeScreen.kt",
+    "dev/spooteer/ui/screens/YtmLoginScreen.kt",
+    "dev/spooteer/ui/screens/SettingsScreen.kt",
+    "dev/spooteer/ui/screens/UpdateDialog.kt",
+    "dev/spooteer/ui/screens/PlatformViews.kt",
+    "dev/spooteer/ui/theme/ArtworkColor.kt",
+    "dev/spooteer/ui/theme/CustomBackground.kt",
+    "dev/spooteer/ui/theme/DynamicColors.kt",
+)
+
+/** dev.spooteer.DesktopVersion.NAME, from [nocturneVersion]. */
+val generateVersion = tasks.register("generateDesktopVersion") {
+    val out = layout.buildDirectory.dir("generated/version")
+    val version = nocturneVersion
+    inputs.property("version", version)
+    outputs.dir(out)
+    doLast {
+        out.get().file("DesktopVersion.kt").asFile.apply {
+            parentFile.mkdirs()
+            writeText("package dev.spooteer\n\nobject DesktopVersion {\n    const val NAME = \"$version\"\n}\n")
+        }
+    }
+}
+
+// A source set's excludes would also hit desktop/src (same package paths), so the shared
+// files are synced into build/ first, without the Android-only ones.
+val syncSharedSources = tasks.register<Sync>("syncSharedSources") {
+    from("../app/src/main/java") { exclude(sharedAndroidOnly) }
+    into(layout.buildDirectory.dir("generated/shared"))
+}
+
+sourceSets.main {
+    kotlin.srcDir(generateVersion)
+    kotlin.srcDir(syncSharedSources)
+}
+
+// The app's vector drawables and logo, shared with the Android build.
+tasks.processResources {
+    from("../app/src/main/res/drawable") {
+        include("ic_wave_mark.xml", "ic_launcher_background.xml", "ic_launcher_foreground.xml")
+        into("drawable")
+    }
+    from("../docs/logo.png") { rename { "nocturne.png" } }
+}
+
+kotlin {
+    jvmToolchain(21)
+}
+
+val javafx = "21.0.10"
+
+dependencies {
+    implementation(compose.desktop.windows_x64)
+    implementation(compose.material3)
+    implementation(compose.materialIconsExtended)
+    implementation(compose.components.resources)
+    implementation("org.jetbrains.androidx.navigation:navigation-compose:2.9.1")
+    implementation("org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose:2.9.6")
+    implementation("org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose:2.9.6")
+
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
+    implementation("io.coil-kt.coil3:coil-compose:3.3.0")
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.3.0")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
+    implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
+    implementation("com.ibm.icu:icu4j:77.1")
+    // Secrets encrypted with the Windows account (DPAPI).
+    implementation("net.java.dev.jna:jna-platform:5.17.0")
+    // Title bar drawn by the app (JetBrains Runtime API; Compose already brings this version).
+    implementation("org.jetbrains.runtime:jbr-api:1.5.0")
+
+    // Audio playback: JavaFX Media (AAC/M4A through Windows' own decoders).
+    listOf("base", "graphics", "media").forEach {
+        implementation("org.openjfx:javafx-$it:$javafx:win") { isTransitive = false }
+    }
+
+    testImplementation("junit:junit:4.13.2")
+}
+
+tasks.test { testLogging.showStandardStreams = true }
+
+compose.desktop {
+    application {
+        mainClass = "dev.spooteer.desktop.MainKt"
+        jvmArgs += listOf("-Xmx768m", "-Dfile.encoding=UTF-8")
+        nativeDistributions {
+            targetFormats(TargetFormat.Msi, TargetFormat.Exe)
+            packageName = "Nocturne"
+            packageVersion = nocturneVersion
+            description = "Pemutar musik tanpa iklan"
+            vendor = "Nocturne"
+            // From suggestRuntimeModules, plus TLS ciphers, locales and modules used by reflection.
+            modules(
+                "java.instrument", "java.net.http", "jdk.dynalink", "jdk.jfr", "jdk.unsupported",
+                "java.logging", "java.management", "java.naming", "java.scripting", "java.sql",
+                "jdk.crypto.ec", "jdk.charsets", "jdk.localedata", "jdk.zipfs",
+            )
+            windows {
+                iconFile.set(project.file("icons/nocturne.ico"))
+                menuGroup = "Nocturne"
+                shortcut = true
+                menu = true
+                dirChooser = true
+                perUserInstall = true
+                // Fixed id: a newer installer upgrades the installed app instead of adding a second one.
+                upgradeUuid = "5b7f3c2e-8a41-4d6b-9f0e-2c1a7d93e4b8"
+            }
+        }
+        buildTypes.release.proguard { isEnabled.set(false) }
+    }
+}
+
