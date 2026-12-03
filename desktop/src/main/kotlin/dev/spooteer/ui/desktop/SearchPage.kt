@@ -332,7 +332,7 @@ private fun Results(query: String, player: PlayerController, nav: NavHostControl
             Kind.SONGS, Kind.VIDEOS -> {
                 val list = if (k == Kind.SONGS) data.tracks else data.videos
                 itemsIndexed(list, key = { _, t -> "t" + t.id }) { i, t ->
-                    TrackLine(t, i + 1, ui.track?.id == t.id, dl[t.id], actions(t), { player.play(list, i, asVideo = k == Kind.VIDEOS) })
+                    TrackLine(t, i + 1, ui.track?.id == t.id, dl[t.id], actions(t), { if (k == Kind.VIDEOS) player.play(list, i, asVideo = true) else player.play(listOf(t)) })
                 }
             }
             else -> {
@@ -388,7 +388,7 @@ private fun LazyListScope.allResults(
                 SectionHead(tr("Lagu", "Songs"))
                 Spacer(Modifier.height(6.dp))
                 songs.forEachIndexed { i, t ->
-                    TrackLine(t, null, playingId == t.id, dl[t.id], actions(t), { player.play(songs, i) }, showAlbum = false,
+                    TrackLine(t, null, playingId == t.id, dl[t.id], actions(t), { player.play(listOf(t)) }, showAlbum = false,
                         leading = {})
                 }
             }
@@ -427,7 +427,7 @@ private fun LazyListScope.allResults(
     if (more.isNotEmpty()) {
         item(key = "more-title") { SectionHead(tr("Lagu lainnya", "More songs"), Modifier.padding(bottom = 6.dp)) }
         itemsIndexed(more, key = { _, t -> "m" + t.id }) { i, t ->
-            TrackLine(t, i + 1, playingId == t.id, dl[t.id], actions(t), { player.play(more, i) })
+            TrackLine(t, i + 1, playingId == t.id, dl[t.id], actions(t), { player.play(listOf(t)) })
         }
     }
     pagerFooter(pager)

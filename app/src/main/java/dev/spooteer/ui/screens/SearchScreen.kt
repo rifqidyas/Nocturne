@@ -346,7 +346,7 @@ fun SearchScreen(player: PlayerController, nav: NavHostController) {
                         SectionTitle(tr("Lagu", "Songs"), Modifier.padding(top = 18.dp, bottom = 6.dp))
                     }
                     items(top, key = { "t" + it.id }, contentType = { "track" }) { t ->
-                        TrackRow(t, ui.track?.id == t.id, dl[t.id], onClick = { player.play(top, top.indexOf(t)) },
+                        TrackRow(t, ui.track?.id == t.id, dl[t.id], onClick = { player.play(listOf(t)) },
                             actions = trackActions(context, player, t, dl[t.id], onOpen = onOpen))
                     }
                     if (data.videos.isNotEmpty()) item(key = "videos-carousel") {
@@ -373,7 +373,7 @@ fun SearchScreen(player: PlayerController, nav: NavHostController) {
                             SectionTitle(tr("Lagu lainnya", "More songs"), Modifier.padding(top = Dim.SectionGap, bottom = 6.dp))
                         }
                         items(more, key = { "m" + it.id }, contentType = { "track" }) { t ->
-                            TrackRow(t, ui.track?.id == t.id, dl[t.id], onClick = { player.play(more, more.indexOf(t)) },
+                            TrackRow(t, ui.track?.id == t.id, dl[t.id], onClick = { player.play(listOf(t)) },
                                 actions = trackActions(context, player, t, dl[t.id], onOpen = onOpen))
                         }
                         pagerFooter(pager)
@@ -388,7 +388,7 @@ fun SearchScreen(player: PlayerController, nav: NavHostController) {
         val data = p.results
         when (f) {
             Filter.SONGS -> items(data.tracks, key = { "t" + it.id }, contentType = { "track" }) { t ->
-                TrackRow(t, ui.track?.id == t.id, dl[t.id], onClick = { player.play(data.tracks, data.tracks.indexOf(t)) },
+                TrackRow(t, ui.track?.id == t.id, dl[t.id], onClick = { player.play(listOf(t)) },
                     actions = trackActions(context, player, t, dl[t.id], onOpen = onOpen))
             }
             Filter.VIDEOS -> items(data.videos, key = { "v" + it.id }, contentType = { "track" }) { t ->
