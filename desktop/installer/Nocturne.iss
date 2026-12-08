@@ -54,8 +54,9 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [InstallDelete]
 ; The previous version's program files (its jars have other names); your data is in %APPDATA%.
-Type: filesandordirs; Name: "{app}\app"
-Type: filesandordirs; Name: "{app}\runtime"
+; Only in a folder Nocturne is already in: a chosen folder may hold someone's own "app" folder.
+Type: filesandordirs; Name: "{app}\app"; Check: IsNocturneFolder
+Type: filesandordirs; Name: "{app}\runtime"; Check: IsNocturneFolder
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -99,6 +100,12 @@ begin
   if MsiGetProductInfo(OldProduct, 'InstallLocation', Buf, Len) = 0 then
     OldDir := RemoveBackslashUnlessRoot(Copy(Buf, 1, Len));
   Log('Old Nocturne (MSI) found: ' + OldProduct + ' in "' + OldDir + '"');
+end;
+
+// The chosen folder already has Nocturne in it (an update, or the old MSI version's folder).
+function IsNocturneFolder(): Boolean;
+begin
+  Result := FileExists(ExpandConstant('{app}\Nocturne.exe'));
 end;
 
 // A first install goes where the old MSI version was (same shortcuts, same drive).
