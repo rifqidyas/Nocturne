@@ -363,7 +363,7 @@ private fun Recommended(ui: PlayerUi, player: PlayerController) {
 /** Slot 5 while a song plays: the next songs in the queue, as many as fit. */
 @Composable
 private fun UpNext(ui: PlayerUi, player: PlayerController, onQueue: () -> Unit) = RowsThatFit { fit ->
-    val next = ((ui.queueIndex + 1) until ui.queue.size).take(fit)
+    val next = ui.upcoming.take(fit)
     Column {
         Heading(tr("Berikutnya", "Up next")) {
             Text(tr("Buka antrean", "Open queue"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Dk.Muted,

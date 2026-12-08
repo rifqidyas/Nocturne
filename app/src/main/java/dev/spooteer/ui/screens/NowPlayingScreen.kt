@@ -28,6 +28,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import dev.spooteer.ui.components.DragHandle
+import dev.spooteer.ui.components.rememberDragOrder
+import dev.spooteer.ui.components.QueueEntry
+import dev.spooteer.ui.components.queueEntries
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -682,23 +689,36 @@ private fun LyricsCard(
 
 @Composable
 private fun QueueList(ui: PlayerUi, player: PlayerController) {
-    // Only what's coming up: your songs first, then the Autoplay recommendations.
-    val upcoming = ((ui.queueIndex + 1) until ui.queue.size).toList()
-    val mine = upcoming.filter { ui.queueAuto.getOrElse(it) { false }.not() }
-    val auto = upcoming.filter { ui.queueAuto.getOrElse(it) { false } }
-    Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
-        QueueHeader(tr("Sedang diputar", "Now playing"))
-        ui.queue.getOrNull(ui.queueIndex)?.let { QueueRow(it, current = true, onClick = {}) }
-        if (mine.isNotEmpty()) {
-            QueueHeader(tr("Antrean kamu", "Your queue"))
-            // In the queue, "remove" takes the song out of the queue.
-            mine.forEach { i -> QueueRow(ui.queue[i], onClick = { player.skipToIndex(i) }, onRemove = { player.removeAt(i) }) }
+    // Only what's coming up, in play order: your songs first, then the Autoplay recommendations.
+    // Each song can be dragged by its "≡" handle within its own group.
+    val auto = { e: QueueEntry -> ui.queueAuto.getOrElse(e.place) { false } }
+    val order = rememberDragOrder(remember(ui.upcoming, ui.queue) { queueEntries(ui.upcoming, ui.queue) })
+    val listState = rememberLazyListState()
+    val drag = rememberReorderableLazyListState(listState) { from, to ->
+        order.move(from, to, keyOf = { it.key }, canMove = { a, b -> auto(a) == auto(b) })
+    }
+    val mine = order.items.filterNot(auto)
+    val recommended = order.items.filter(auto)
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), state = listState) {
+        item(key = "h-now") { QueueHeader(tr("Sedang diputar", "Now playing")) }
+        ui.queue.getOrNull(ui.queueIndex)?.let { item(key = "now") { QueueRow(it, current = true, onClick = {}) } }
+        fun section(key: String, title: String, entries: List<QueueEntry>) {
+            if (entries.isEmpty()) return
+            item(key = key) { QueueHeader(title) }
+            items(entries, key = { it.key }) { e ->
+                val i = e.place
+                ReorderableItem(drag, key = e.key) { dragging ->
+                    // In the queue, "remove" takes the song out of the queue.
+                    QueueRow(
+                        ui.queue[i], dragging = dragging, onClick = { player.skipToIndex(i) }, onRemove = { player.removeAt(i) },
+                        handle = { DragHandle(order, onDrop = { now -> player.moveUpcoming(now.map { it.place }) }, tint = Sp.TextDim) },
+                    )
+                }
+            }
         }
-        if (auto.isNotEmpty()) {
-            QueueHeader(tr("Berikutnya dari Rekomendasi", "Next from recommendations"))
-            auto.forEach { i -> QueueRow(ui.queue[i], onClick = { player.skipToIndex(i) }, onRemove = { player.removeAt(i) }) }
-        }
-        if (mine.isEmpty() && auto.isEmpty()) {
+        section("h-mine", tr("Antrean kamu", "Your queue"), mine)
+        section("h-auto", tr("Berikutnya dari Rekomendasi", "Next from recommendations"), recommended)
+        if (order.items.isEmpty()) item(key = "finding") {
             Text(tr("Mencari lagu yang mirip…", "Finding similar songs…"), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
         }
     }
@@ -711,8 +731,20 @@ private fun QueueHeader(title: String) {
 }
 
 @Composable
-private fun QueueRow(t: dev.spooteer.data.model.Track, current: Boolean = false, onClick: () -> Unit, onRemove: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun QueueRow(
+    t: dev.spooteer.data.model.Track,
+    current: Boolean = false,
+    dragging: Boolean = false,
+    onClick: () -> Unit,
+    onRemove: (() -> Unit)? = null,
+    handle: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (dragging) Modifier.clip(RoundedCornerShape(10.dp)).background(Sp.CardHigh) else Modifier)
+            .clickable(onClick = onClick).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         CoverArt(t.artworkUrl, 44.dp, shape = RoundedCornerShape(8.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -720,5 +752,6 @@ private fun QueueRow(t: dev.spooteer.data.model.Track, current: Boolean = false,
             Text(t.artistLine, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
         }
         if (onRemove != null) IconButton(onClick = onRemove) { Icon(Icons.Default.Close, tr("Hapus dari antrean", "Remove from queue"), tint = Sp.TextDim) }
+        handle?.invoke()
     }
 }

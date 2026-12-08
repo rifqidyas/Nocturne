@@ -29,6 +29,8 @@ data class PlayerUi(
     /** Same size as [queue]: true for songs added by Autoplay. */
     val queueAuto: List<Boolean> = emptyList(),
     val queueIndex: Int = 0,
+    /** Queue places after the current song, in the order they will play. */
+    val upcoming: List<Int> = emptyList(),
     val error: String? = null,
     /** Music videos play as audio on Windows. */
     val showingVideo: Boolean = false,
@@ -102,6 +104,7 @@ class PlayerController(context: Context) {
             queue = items.map { it.track },
             queueAuto = items.map { it.auto },
             queueIndex = index,
+            upcoming = (index + 1 until items.size).toList(),
             error = error,
         )
     }
@@ -146,6 +149,24 @@ class PlayerController(context: Context) {
         val before = items[at - 1].seq
         val after = items.getOrNull(at)?.seq ?: (before + 2)
         items.add(at, Item(track, auto = false, userQueued = true, seq = (before + after) / 2))
+        publish()
+        prefetch()
+    }
+
+    /**
+     * The songs after the current one in a new order ([order]: queue places, from dragging them
+     * in the queue). With shuffle off it is also the order kept when shuffle is turned on and off.
+     */
+    fun moveUpcoming(order: List<Int>) {
+        val after = (index + 1 until items.size).toList()
+        if (order.size != after.size || order.sorted() != after || order == after) return
+        val moved = order.map { items[it] }
+        if (!shuffle) {
+            // Same places in the original order, now taken in the new order.
+            val seqs = moved.map { it.seq }.sorted()
+            moved.forEachIndexed { k, item -> item.seq = seqs[k] }
+        }
+        moved.forEachIndexed { k, item -> items[index + 1 + k] = item }
         publish()
         prefetch()
     }

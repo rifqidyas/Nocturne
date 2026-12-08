@@ -60,7 +60,11 @@ import androidx.compose.ui.draw.rotate
  * order the list by them (an arrow shows which one and which way), like on Spotify.
  */
 @Composable
-fun TrackHeader(showAlbum: Boolean = true, modifier: Modifier = Modifier, sort: TrackSort? = null, onSort: ((SortBy) -> Unit)? = null) {
+fun TrackHeader(
+    showAlbum: Boolean = true, modifier: Modifier = Modifier, sort: TrackSort? = null, onSort: ((SortBy) -> Unit)? = null,
+    /** The rows end with a "≡" handle ([DragHandleWidth]): keeps the columns lined up. */
+    handles: Boolean = false,
+) {
     Row(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         val style = Modifier
         Text("#", color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = style.width(34.dp))
@@ -69,8 +73,12 @@ fun TrackHeader(showAlbum: Boolean = true, modifier: Modifier = Modifier, sort: 
         if (showAlbum) Text("ALBUM", color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1.3f).padding(start = 14.dp))
         Spacer(Modifier.width(36.dp + 36.dp + 32.dp - 24.dp))
         Box(Modifier.width(52.dp + 24.dp), contentAlignment = Alignment.CenterEnd) { HeaderCell(tr("DURASI", "TIME"), SortBy.DURATION, sort, onSort, end = true) }
+        if (handles) Spacer(Modifier.width(DragHandleWidth))
     }
 }
+
+/** Width of the "≡" handle at the end of a movable row (18 dp icon + 10 dp padding each side). */
+val DragHandleWidth = 38.dp
 
 @Composable
 private fun HeaderCell(label: String, option: SortBy, sort: TrackSort?, onSort: ((SortBy) -> Unit)?, end: Boolean = false) {
@@ -113,6 +121,8 @@ fun TrackLine(
     showArt: Boolean = true,
     unavailable: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
+    /** After the length, e.g. the "≡" handle to move the song. */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     Box(modifier) {
@@ -160,6 +170,7 @@ fun TrackLine(
                 if (track.durationMs > 0) formatTime(track.durationMs) else "", fontSize = 13.sp, color = Dk.Muted,
                 textAlign = TextAlign.End, modifier = Modifier.width(52.dp),
             )
+            trailing?.invoke()
         }
         Box(Modifier.align(Alignment.CenterEnd).padding(end = 60.dp)) { TrackMenu(menu, actions) { menu = false } }
     }

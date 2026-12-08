@@ -74,7 +74,7 @@ data class SortChoices(val options: List<SortBy>, val default: TrackSort) {
  * Letters are compared the way people read them: case and accents don't matter.
  * Songs without a known length go last.
  */
-fun sortTracks(tracks: List<Track>, sort: TrackSort, newestFirst: Boolean): List<IndexedValue<Track>> {
+fun sortTracks(tracks: List<Track>, sort: TrackSort, newestFirst: Boolean, addOrder: List<String>? = null): List<IndexedValue<Track>> {
     val indexed = tracks.withIndex().toList()
     if (sort.by == SortBy.CUSTOM) return indexed
     val words = Collator.getInstance().apply { strength = Collator.PRIMARY }
@@ -91,8 +91,13 @@ fun sortTracks(tracks: List<Track>, sort: TrackSort, newestFirst: Boolean): List
             .thenBy(text) { it.value.album.orEmpty() }
             .then(byPlace)
         SortBy.ADDED -> {
-            // Oldest first = the order songs were added in.
-            val oldestFirst = if (newestFirst) compareByDescending<IndexedValue<Track>> { it.index } else byPlace
+            // Oldest first = the order songs were added in (kept apart once you moved songs yourself).
+            val added = addedRanks(tracks, addOrder)
+            val oldestFirst = when {
+                added != null -> compareBy<IndexedValue<Track>> { added[it.index] }.then(byPlace)
+                newestFirst -> compareByDescending { it.index }
+                else -> byPlace
+            }
             if (sort.descending) oldestFirst.reversed() else oldestFirst
         }
         SortBy.DURATION -> compareBy<IndexedValue<Track>> { it.value.durationMs <= 0 } // unknown length last
@@ -101,4 +106,12 @@ fun sortTracks(tracks: List<Track>, sort: TrackSort, newestFirst: Boolean): List
         SortBy.CUSTOM -> byPlace
     }
     return indexed.sortedWith(cmp)
+}
+
+/** For each song in [tracks], when it was added (its place in [addOrder]); repeated songs count apart. */
+private fun addedRanks(tracks: List<Track>, addOrder: List<String>?): IntArray? {
+    if (addOrder == null) return null
+    val places = HashMap<String, ArrayDeque<Int>>()
+    addOrder.forEachIndexed { i, id -> places.getOrPut(id) { ArrayDeque() }.addLast(i) }
+    return IntArray(tracks.size) { i -> places[tracks[i].id]?.removeFirstOrNull() ?: (addOrder.size + i) }
 }

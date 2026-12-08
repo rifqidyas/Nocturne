@@ -75,8 +75,11 @@ class Crossfader(
         if (now.asVideo || upcoming.asVideo) { dropNext(); return }
 
         // Anything that changes what plays next (queue edits, shuffle, repeat) makes a new copy.
+        // Songs moved further down the queue (dragged in the queue) count too.
+        val order = (0 until a.mediaItemCount).map { a.getMediaItemAt(it).mediaId }.hashCode() * 31 +
+            (if (a.shuffleModeEnabled) playOrder(a).contentHashCode() else 0)
         val key = "${a.currentMediaItemIndex}:${now.mediaId}>$n:${upcoming.mediaId}#${a.mediaItemCount}" +
-            ":${a.shuffleModeEnabled}:${a.repeatMode}"
+            ":${a.shuffleModeEnabled}:${a.repeatMode}:$order"
         if (key == failedKey) return
         if (next == null || nextKey != key) {
             dropNext()
@@ -111,7 +114,7 @@ class Crossfader(
     }
 
     /** [a]'s songs in the order they play (shuffle on), so the copy continues the same way. */
-    private fun playOrder(a: ExoPlayer): IntArray {
+    internal fun playOrder(a: Player): IntArray {
         val timeline = a.currentTimeline
         val out = ArrayList<Int>(a.mediaItemCount)
         var i = timeline.getFirstWindowIndex(true)

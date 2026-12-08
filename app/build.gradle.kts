@@ -80,6 +80,8 @@ dependencies {
     // "Hubungkan laptop": scans the QR code shown by Nocturne on Windows (camera + ZXing, no Google services).
     implementation("com.journeyapps:zxing-android-embedded:4.3.0") { isTransitive = false }
     implementation("com.google.zxing:core:3.5.3")
+    // Drag and drop to put the queue and playlists in order (Android and Windows).
+    implementation("sh.calvin.reorderable:reorderable:3.1.0")
 
     // Compose UI
     val composeBom = platform("androidx.compose:compose-bom:2025.10.01")
@@ -117,7 +119,7 @@ dependencies {
     implementation("androidx.palette:palette-ktx:1.0.0")
 
     // Same audio source Spotube's built-in "NewPipe YouTube" plugin uses
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
 
     // Installs the Compose/Media3 baseline profiles: faster startup, less jank on first runs
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")

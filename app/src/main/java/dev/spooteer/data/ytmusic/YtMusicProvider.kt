@@ -90,6 +90,32 @@ class YtMusicProvider(
         }
     }
 
+    /**
+     * Moves a song in your own YouTube Music playlist ([ref]): the row [moved] goes right before
+     * [before], or, with [before] null, right after [after] (the end of the songs shown; a long
+     * playlist may have more after them). Row ids come from [CollectionDetail.editIds].
+     */
+    suspend fun moveInPlaylist(ref: CollectionRef, moved: String, before: String?, after: String?) {
+        val playlistId = ref.id.removePrefix(YtmParser.PREFIX).removePrefix("VL")
+        fun moveBefore(a: String, b: String) = kotlinx.serialization.json.JsonObject(mapOf(
+            "action" to InnerTube.str("ACTION_MOVE_VIDEO_BEFORE"),
+            "setVideoId" to InnerTube.str(a),
+            "movedSetVideoIdSuccessor" to InnerTube.str(b),
+        ))
+        val actions = when {
+            before != null -> listOf(moveBefore(moved, before))
+            // "After the last one": before it, then that one before the moved song.
+            after != null -> listOf(moveBefore(moved, after), moveBefore(after, moved))
+            else -> return
+        }
+        val r = api.post("browse/edit_playlist", mapOf(
+            "playlistId" to InnerTube.str(playlistId),
+            "actions" to kotlinx.serialization.json.JsonArray(actions),
+        ), authenticated = true)
+        if (r.at("status").str != "STATUS_SUCCEEDED") throw java.io.IOException(
+            dev.spooteer.i18n.tr("YouTube Music tidak menyimpan urutan baru", "YouTube Music didn't save the new order"))
+    }
+
     fun invalidatePersonalCache() = homeCache.keys.removeAll { it.endsWith("|auth") }
 
     // ---- Home ------------------------------------------------------------------
@@ -271,9 +297,14 @@ class YtMusicProvider(
                 CollectionDetail(fixedRef, header?.description?.take(160).orEmpty(), top, related)
             }
             else -> {
-                val tracks = root.findAll("musicResponsiveListItemRenderer")
-                    .mapNotNull { (YtmParser.responsive(it) as? YtmItem.Song)?.track }
-                CollectionDetail(fixedRef, header?.subtitle.orEmpty(), tracks)
+                val rows = root.findAll("musicResponsiveListItemRenderer").mapNotNull { r ->
+                    (YtmParser.responsive(r) as? YtmItem.Song)?.track?.let { it to r.at("playlistItemData", "playlistSetVideoId").str }
+                }
+                // Your own playlist (signed in): its songs can be moved; YouTube names each row.
+                val editable = signedIn && browseId != "VLLM" &&
+                    root.findFirst("musicEditablePlaylistDetailHeaderRenderer") != null && rows.all { it.second != null }
+                CollectionDetail(fixedRef, header?.subtitle.orEmpty(), rows.map { it.first },
+                    editIds = if (editable) rows.map { it.second!! } else null)
             }
         }
     }

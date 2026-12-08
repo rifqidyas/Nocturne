@@ -79,6 +79,11 @@ data class LocalPlaylist(
     val truncated: Boolean = false,
     /** Songs you added in Nocturne to an imported playlist (ids); kept when it is refreshed. */
     val added: List<String> = emptyList(),
+    /**
+     * Set once you move songs yourself: song ids in the order they were added ("Baru
+     * ditambahkan" keeps working). [tracks] is then your own order, also after a refresh.
+     */
+    val addOrder: List<String>? = null,
 ) {
     fun ref() = CollectionRef(
         CollectionRef.LOCAL_PLAYLIST + id, CollectionType.PLAYLIST.name, name,
@@ -96,6 +101,11 @@ data class CollectionDetail(
     val description: String = "",
     val tracks: List<Track>,
     val related: List<CollectionRef> = emptyList(),
+    /**
+     * Your own YouTube Music playlist (signed in): YouTube's id of each row ("setVideoId",
+     * same size as [tracks]), needed to move songs. Null when the playlist can't be edited.
+     */
+    val editIds: List<String>? = null,
 )
 
 /** A Home row: collections (playlists/albums/artists), playable videos, or songs ("quick picks"). */

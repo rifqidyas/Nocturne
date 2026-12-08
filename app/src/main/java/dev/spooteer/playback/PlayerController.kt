@@ -28,6 +28,8 @@ data class PlayerUi(
     /** Same size as [queue]: true for songs added by Autoplay. */
     val queueAuto: List<Boolean> = emptyList(),
     val queueIndex: Int = 0,
+    /** Queue places after the current song, in the order they will play (shuffle included). */
+    val upcoming: List<Int> = emptyList(),
     val error: String? = null,
     /** Current item is playing as a music video (video + audio). */
     val showingVideo: Boolean = false,
@@ -60,7 +62,7 @@ class PlayerController(private val context: Context) {
             mc.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) {
                     // The queue list is only rebuilt when the queue itself changed (cheap otherwise).
-                    val queueChanged = events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION)
+                    val queueChanged = events.containsAny(Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED)
                     publish(rebuildQueue = queueChanged)
                 }
             })
@@ -97,6 +99,12 @@ class PlayerController(private val context: Context) {
             items.forEach { item -> c.findTrack(item.mediaId)?.let { tracks += it; flags += item.isAuto } }
             tracks to flags
         } else old.queue to old.queueAuto
+        // Places in the queue only line up with [queue] when every song was found.
+        val upcoming = when {
+            !rebuildQueue -> old.upcoming
+            queue.size == mc.mediaItemCount -> mc.upcomingIndices()
+            else -> emptyList()
+        }
         val item = mc.currentMediaItem
         val next = PlayerUi(
             track = item?.mediaId?.let(c::findTrack),
@@ -107,6 +115,7 @@ class PlayerController(private val context: Context) {
             queue = queue,
             queueAuto = auto,
             queueIndex = mc.currentMediaItemIndex,
+            upcoming = upcoming,
             error = mc.playerError?.let { e ->
                 // No signal (driving, tunnel): the service keeps the song and resumes it by itself.
                 if (!PlaybackRecovery.isOnline(context)) dev.spooteer.i18n.tr("Menunggu sinyal internet… lagu dilanjutkan otomatis", "Waiting for internet… the song will continue by itself")
@@ -161,6 +170,17 @@ class PlayerController(private val context: Context) {
             while (at < mc.mediaItemCount && mc.getMediaItemAt(at).isUserQueued) at++
             mc.addMediaItem(at, QueueItems.forTrack(track, userQueued = true))
         }
+    }
+
+    /**
+     * The songs after the current one in a new play order ([order]: queue places, from
+     * dragging them in the queue). The service applies it, also with shuffle on.
+     */
+    fun moveUpcoming(order: List<Int>) = withController { mc ->
+        mc.sendCustomCommand(
+            androidx.media3.session.SessionCommand(QueueOrder.MOVE, android.os.Bundle.EMPTY),
+            android.os.Bundle().apply { putIntArray(QueueOrder.KEY_ORDER, order.toIntArray()) },
+        )
     }
 
     /** Remove one song from the queue (used for single Autoplay songs). */

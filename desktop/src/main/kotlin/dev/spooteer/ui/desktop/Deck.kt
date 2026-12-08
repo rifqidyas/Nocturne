@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,12 +68,18 @@ import dev.spooteer.i18n.tr
 import dev.spooteer.playback.PlayerController
 import dev.spooteer.playback.PlayerUi
 import dev.spooteer.ui.components.CoverArt
+import dev.spooteer.ui.components.DragHandle
+import dev.spooteer.ui.components.QueueEntry
+import dev.spooteer.ui.components.queueEntries
+import dev.spooteer.ui.components.rememberDragOrder
 import dev.spooteer.ui.components.LikeButton
 import dev.spooteer.ui.components.SmoothSeekBar
 import dev.spooteer.ui.components.formatTime
 import dev.spooteer.ui.components.rememberSmoothPosition
 import dev.spooteer.ui.screens.openArtistOf
 import dev.spooteer.ui.theme.Sp
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 
 
 @Composable
@@ -237,34 +244,45 @@ private fun LyricLine(text: String, roman: String?, align: TextAlign, color: Col
     }
 }
 
-/** What plays next: your queue first, then Autoplay's picks. */
+/** What plays next: your queue first, then Autoplay's picks. Songs move by dragging their "≡" handle. */
 @Composable
 fun QueueView(ui: PlayerUi, player: PlayerController, modifier: Modifier = Modifier, onDark: Boolean = false) {
-    val upcoming = ((ui.queueIndex + 1) until ui.queue.size).toList()
-    val mine = upcoming.filter { !ui.queueAuto.getOrElse(it) { false } }
-    val auto = upcoming.filter { ui.queueAuto.getOrElse(it) { false } }
+    val auto = { e: QueueEntry -> ui.queueAuto.getOrElse(e.place) { false } }
+    val order = rememberDragOrder(remember(ui.upcoming, ui.queue) { queueEntries(ui.upcoming, ui.queue) })
+    val listState = rememberLazyListState()
+    val drag = rememberReorderableLazyListState(listState) { from, to ->
+        order.move(from, to, keyOf = { it.key }, canMove = { a, b -> auto(a) == auto(b) })
+    }
+    val mine = order.items.filterNot(auto)
+    val recommended = order.items.filter(auto)
     val head = if (onDark) Color(0xFF8FB2D6) else Dk.Muted
-    SmoothLazyColumn(modifier) {
-        if (mine.isNotEmpty()) {
-            item { Text(tr("Antrean kamu · ${mine.size} lagu", "Your queue · ${mine.size} songs"), color = head, fontSize = 12.sp,
-                fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, bottom = 6.dp)) }
-            mine.forEach { i -> item(key = "m$i") { QueueItem(ui.queue[i], onDark, { player.skipToIndex(i) }, { player.removeAt(i) }) } }
+    SmoothLazyColumn(modifier, state = listState) {
+        fun section(key: String, title: String, entries: List<QueueEntry>, top: Dp) {
+            if (entries.isEmpty()) return
+            item(key = key) { Text(title, color = head, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, top = top, bottom = 6.dp)) }
+            items(entries, key = { it.key }) { e ->
+                val i = e.place
+                ReorderableItem(drag, key = e.key) { dragging ->
+                    QueueItem(ui.queue[i], onDark, dragging, { player.skipToIndex(i) }, { player.removeAt(i) }) {
+                        DragHandle(order, onDrop = { now -> player.moveUpcoming(now.map { it.place }) }, tint = head, size = 18.dp)
+                    }
+                }
+            }
         }
-        if (auto.isNotEmpty()) {
-            item { Text(tr("Berikutnya dari rekomendasi", "Next from recommendations"), color = head, fontSize = 12.sp,
-                fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 6.dp)) }
-            auto.forEach { i -> item(key = "a$i") { QueueItem(ui.queue[i], onDark, { player.skipToIndex(i) }, { player.removeAt(i) }) } }
-        }
-        if (mine.isEmpty() && auto.isEmpty()) item {
+        section("h-mine", tr("Antrean kamu · ${mine.size} lagu", "Your queue · ${mine.size} songs"), mine, 0.dp)
+        section("h-auto", tr("Berikutnya dari rekomendasi", "Next from recommendations"), recommended, if (mine.isEmpty()) 0.dp else 10.dp)
+        if (order.items.isEmpty()) item(key = "finding") {
             Text(tr("Mencari lagu yang mirip…", "Finding similar songs…"), color = head, fontSize = 13.sp, modifier = Modifier.padding(6.dp))
         }
     }
 }
 
 @Composable
-private fun QueueItem(t: Track, onDark: Boolean, onClick: () -> Unit, onRemove: () -> Unit) {
+private fun QueueItem(t: Track, onDark: Boolean, dragging: Boolean, onClick: () -> Unit, onRemove: () -> Unit, handle: @Composable () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().hoverBg(RoundedCornerShape(12.dp), if (onDark) Color.White.copy(alpha = 0.05f) else null)
+        Modifier.fillMaxWidth()
+            .then(if (dragging) Modifier.clip(RoundedCornerShape(12.dp)).background(if (onDark) Color(0xFF1B3350) else Sp.CardHigh) else Modifier)
+            .hoverBg(RoundedCornerShape(12.dp), if (onDark) Color.White.copy(alpha = 0.05f) else null)
             .clickable(onClick = onClick).padding(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -277,5 +295,6 @@ private fun QueueItem(t: Track, onDark: Boolean, onClick: () -> Unit, onRemove: 
         }
         if (t.durationMs > 0) Text(formatTime(t.durationMs), fontSize = 12.sp, color = if (onDark) Color(0xFF8FB2D6) else Dk.Muted)
         DkIconButton(Icons.Default.Close, tr("Hapus dari antrean", "Remove from queue"), onRemove, size = 28.dp, iconSize = 14.dp)
+        handle()
     }
 }

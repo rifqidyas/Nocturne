@@ -64,6 +64,12 @@ import dev.spooteer.data.model.CollectionRef
 import dev.spooteer.data.model.CollectionType
 import dev.spooteer.data.model.Track
 import dev.spooteer.data.local.LocalStore
+import dev.spooteer.data.local.PlaylistOrder
+import dev.spooteer.ui.components.DragHandle
+import dev.spooteer.ui.components.rememberDragOrder
+import dev.spooteer.ui.components.trackKeys
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import dev.spooteer.i18n.tr
 import androidx.compose.material.icons.filled.Edit
 import dev.spooteer.download.DlState
@@ -145,13 +151,37 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
         else -> null
     }
     val sort = sortChoices?.let { ch -> TrackSort.decode(local.trackSorts[ref.id], ch.default).takeIf { it.by in ch.options } ?: ch.default }
-    val ordered = remember(tracks, sort) {
-        if (sort == null) tracks.withIndex().toList() else sortTracks(tracks, sort, newestFirst = ref.kind == CollectionType.LIKED)
+    val sorted = remember(tracks, sort, localPlaylist?.addOrder) {
+        if (sort == null) tracks.withIndex().toList()
+        else sortTracks(tracks, sort, newestFirst = ref.kind == CollectionType.LIKED, addOrder = localPlaylist?.addOrder)
     }
+    // Songs move by their "≡" handle in your own order ("Urutan kustom"): playlists stored here,
+    // and your own YouTube Music playlists (the new order is saved on YouTube).
+    val editIds = (detail as? Load.Ok)?.data?.editIds?.takeIf { it.size == tracks.size }
+    val canMove = sort?.by == SortBy.CUSTOM && downloadSections == null && tracks.size > 1 && (localPlaylist != null || editIds != null)
+    val dragOrder = rememberDragOrder(sorted)
+    val ordered = if (canMove) dragOrder.items else sorted
     val inOrder = remember(ordered) { ordered.map { it.value } }
+    val rowKeys = remember(tracks) { trackKeys(tracks) }
+    val onDrop: (List<IndexedValue<Track>>) -> Unit = { now ->
+        if (localPlaylist != null) c.store.movePlaylistTracks(localPlaylist.id, now.map { it.index })
+        else if (editIds != null) {
+            val (moved, at) = PlaylistOrder.movedOne(sorted, now) ?: (null to 0)
+            if (moved != null) c.appScope.launch {
+                runCatching {
+                    c.youtubeMusic.moveInPlaylist(ref, editIds[moved.index],
+                        before = now.getOrNull(at + 1)?.let { editIds[it.index] }, after = now.getOrNull(at - 1)?.let { editIds[it.index] })
+                }.onFailure {
+                    Toast.makeText(context, tr("Urutan tidak tersimpan di YouTube Music", "The order wasn't saved on YouTube Music"), Toast.LENGTH_LONG).show()
+                    dragOrder.items = sorted
+                }
+            }
+        }
+    }
     var sorting by remember { mutableStateOf(false) }
     val settle = rememberSortSettle(sort ?: TrackSort(SortBy.CUSTOM))
     val listState = rememberLazyListState()
+    val drag = rememberReorderableLazyListState(listState) { from, to -> dragOrder.move(from, to, keyOf = { rowKeys[it.index] }) }
     val scope = rememberCoroutineScope()
     // This list is what's in the player (even while buffering or paused): the big button then
     // pauses/resumes instead of restarting the list from song 1.
@@ -286,10 +316,11 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
                         }
                     }
                 } else
-                // Keys follow the stored place, so a song keeps its row when the order changes.
-                itemsIndexed(ordered, key = { _, iv -> "${iv.index}-${iv.value.id}" }, contentType = { _, _ -> "track" }) { pos, iv ->
+                // Keys follow the song, so it keeps its row when the order changes (sorting or moving it).
+                itemsIndexed(ordered, key = { _, iv -> rowKeys[iv.index] }, contentType = { _, _ -> "track" }) { pos, iv ->
                     val (i, t) = iv
-                    Box(Modifier.sortSettle(settle)) {
+                    ReorderableItem(drag, key = rowKeys[i], enabled = canMove, animateItemModifier = if (canMove) Modifier.animateItem() else Modifier) { dragging ->
+                    Box(Modifier.sortSettle(settle).then(if (dragging) Modifier.background(Sp.CardHigh) else Modifier)) {
                     TrackRow(t, ui.track?.id == t.id, dl[t.id], onClick = { player.play(inOrder, pos) },
                         actions = trackActions(
                             context, player, t, dl[t.id],
@@ -305,7 +336,9 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
                         showArt = !isAlbum, index = if (isAlbum) i + 1 else null,
                         unavailable = t.id in local.unavailable,
                         // Inside one of your playlists every song would be ticked: no need.
-                        markInPlaylist = localPlaylist == null)
+                        markInPlaylist = localPlaylist == null,
+                        trailing = if (canMove) ({ DragHandle(dragOrder, onDrop, tint = Sp.TextDim) }) else null)
+                    }
                     }
                 }
                 if (detail.data.related.isNotEmpty()) item(key = "related") {

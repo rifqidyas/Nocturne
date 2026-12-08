@@ -96,13 +96,15 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
     implementation("io.coil-kt.coil3:coil-compose:3.3.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.3.0")
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
     implementation("com.atilika.kuromoji:kuromoji-ipadic:0.9.0")
     implementation("com.ibm.icu:icu4j:77.1")
     // Secrets encrypted with the Windows account (DPAPI).
     implementation("net.java.dev.jna:jna-platform:5.17.0")
     // QR code for "Hubungkan HP" (drawn by the app; encoding only).
     implementation("com.google.zxing:core:3.5.3")
+    // Drag and drop to put the queue and playlists in order (Android and Windows).
+    implementation("sh.calvin.reorderable:reorderable:3.1.0")
     // Title bar drawn by the app (JetBrains Runtime API; Compose already brings this version).
     implementation("org.jetbrains.runtime:jbr-api:1.5.0")
 

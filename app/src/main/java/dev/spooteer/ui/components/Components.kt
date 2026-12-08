@@ -122,6 +122,8 @@ fun TrackRow(
     unavailable: Boolean = false,
     /** Blue tick when the song is in one of your playlists (off inside a playlist itself). */
     markInPlaylist: Boolean = true,
+    /** After the ⋮ menu, e.g. the "≡" handle to move the song. */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     val marks = LocalTrackMarks.current
@@ -184,6 +186,7 @@ fun TrackRow(
                 actions.forEach { a -> DropdownMenuItem(text = { Text(a.label) }, onClick = { menu = false; a.onClick() }) }
             }
         }
+        trailing?.invoke()
     }
 }
 

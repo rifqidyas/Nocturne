@@ -2,6 +2,7 @@ package dev.spooteer.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Bundle
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -19,6 +20,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
+import androidx.media3.session.SessionResult
+import androidx.media3.exoplayer.source.ShuffleOrder
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.spooteer.AppContainer
@@ -262,6 +267,44 @@ class PlaybackService : MediaSessionService() {
             mediaItems: MutableList<MediaItem>,
         ): ListenableFuture<MutableList<MediaItem>> =
             Futures.immediateFuture(mediaItems.map(::playable).toMutableList())
+
+        /** Nocturne's own screens may also put the queue in order (dragging songs). */
+        @OptIn(UnstableApi::class)
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
+            if (controller.packageName != packageName) return super.onConnect(session, controller)
+            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                .add(SessionCommand(QueueOrder.MOVE, Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(commands).build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction != QueueOrder.MOVE) return super.onCustomCommand(session, controller, customCommand, args)
+            val order = args.getIntArray(QueueOrder.KEY_ORDER)?.toList()
+            val ok = order != null && reorderUpcoming(order)
+            return Futures.immediateFuture(SessionResult(if (ok) SessionResult.RESULT_SUCCESS else SessionError.ERROR_BAD_VALUE))
+        }
+    }
+
+    /** The songs after the current one in [order] (queue places), as dragged in the queue. */
+    @OptIn(UnstableApi::class)
+    private fun reorderUpcoming(order: List<Int>): Boolean {
+        val p = player
+        val upcoming = p.upcomingIndices()
+        if (!QueueOrder.fits(upcoming, order)) return false // the queue changed meanwhile
+        if (order == upcoming) return true
+        if (p.shuffleModeEnabled) {
+            val all = crossfader.playOrder(p).toList()
+            p.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(QueueOrder.shuffled(all, p.currentMediaItemIndex, order), System.nanoTime()))
+        } else {
+            QueueOrder.moves(p.mediaItemCount, p.currentMediaItemIndex, order).forEach { (from, to) -> p.moveMediaItem(from, to) }
+        }
+        return true
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session

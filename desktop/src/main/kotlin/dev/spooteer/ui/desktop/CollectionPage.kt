@@ -79,6 +79,11 @@ import dev.spooteer.ui.screens.TrackSort
 import dev.spooteer.ui.screens.rememberSortSettle
 import dev.spooteer.ui.screens.sortSettle
 import dev.spooteer.ui.screens.sortTracks
+import dev.spooteer.ui.components.DragHandle
+import dev.spooteer.ui.components.rememberDragOrder
+import dev.spooteer.ui.components.trackKeys
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.rememberCoroutineScope
 import dev.spooteer.ui.screens.textEntry
@@ -137,12 +142,21 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
         else -> null
     }
     val sort = sortChoices?.let { ch -> TrackSort.decode(local.trackSorts[ref.id], ch.default).takeIf { it.by in ch.options } ?: ch.default }
-    val ordered = remember(tracks, sort) {
-        if (sort == null) tracks.withIndex().toList() else sortTracks(tracks, sort, newestFirst = ref.kind == CollectionType.LIKED)
+    val sorted = remember(tracks, sort, localPlaylist?.addOrder) {
+        if (sort == null) tracks.withIndex().toList()
+        else sortTracks(tracks, sort, newestFirst = ref.kind == CollectionType.LIKED, addOrder = localPlaylist?.addOrder)
     }
+    var filter by remember(ref.id) { mutableStateOf("") }
+    // Songs of a playlist stored here move by their "≡" handle, in your own order ("Urutan kustom")
+    // and while the whole list is shown (not while searching in it).
+    val canMove = localPlaylist != null && sort?.by == SortBy.CUSTOM && filter.isBlank() && tracks.size > 1
+    val dragOrder = rememberDragOrder(sorted)
+    val ordered = if (canMove) dragOrder.items else sorted
     val inOrder = remember(ordered) { ordered.map { it.value } }
+    val rowKeys = remember(tracks) { trackKeys(tracks) }
     val settle = rememberSortSettle(sort ?: TrackSort(SortBy.CUSTOM))
     val listState = rememberLazyListState()
+    val drag = rememberReorderableLazyListState(listState) { from, to -> dragOrder.move(from, to, keyOf = { rowKeys[it.index] }) }
     val scope = rememberCoroutineScope()
     fun applySort(next: TrackSort) {
         val ch = sortChoices ?: return
@@ -164,7 +178,6 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
     val playingThis = thisActive && (ui.isPlaying || ui.isBuffering)
     val title = localPlaylist?.name ?: (detail as? Load.Ok)?.data?.ref?.title ?: ref.title
     val own = localPlaylist?.source == LocalStore.SOURCE_WAVE
-    var filter by remember(ref.id) { mutableStateOf("") }
     var renaming by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
@@ -297,7 +310,7 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                 }
                 Spacer(Modifier.height(10.dp))
                 TrackHeader(showAlbum = !isAlbum, sort = sort,
-                    onSort = if (sortChoices != null && tracks.size > 1) ::headerSort else null)
+                    onSort = if (sortChoices != null && tracks.size > 1) ::headerSort else null, handles = canMove)
             }
             when (detail) {
                 Load.Loading -> item { LoadingBox() }
@@ -310,10 +323,11 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                             else -> tr("Tidak ada lagu.", "No songs.")
                         })
                     }
-                    // Keys follow the stored place, so a song keeps its row when the order changes.
-                    itemsIndexed(shown, key = { _, e -> "${e.value.index}-${e.value.value.id}" }) { _, e ->
+                    // Keys follow the song, so it keeps its row when the order changes (sorting or moving it).
+                    itemsIndexed(shown, key = { _, e -> rowKeys[e.value.index] }) { _, e ->
                         val pos = e.index
                         val (i, t) = e.value
+                        ReorderableItem(drag, key = rowKeys[i], enabled = canMove, animateItemModifier = if (canMove) Modifier.animateItem() else Modifier) { dragging ->
                         TrackLine(
                             t, pos + 1, ui.track?.id == t.id, dl[t.id],
                             actions = trackActions(
@@ -325,10 +339,15 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                                 },
                             ) { nav.openCollection(it) },
                             onClick = { player.play(inOrder, pos) },
-                            modifier = Modifier.sortSettle(settle),
+                            modifier = Modifier.sortSettle(settle)
+                                .then(if (dragging) Modifier.clip(RoundedCornerShape(14.dp)).background(Sp.CardHigh) else Modifier),
                             showAlbum = !isAlbum, showArt = !isAlbum,
                             unavailable = t.id in local.unavailable,
+                            trailing = if (canMove && localPlaylist != null) ({
+                                DragHandle(dragOrder, onDrop = { now -> c.store.movePlaylistTracks(localPlaylist.id, now.map { it.index }) }, tint = Dk.Muted, size = 18.dp)
+                            }) else null,
                         )
+                        }
                     }
                     val related = detail.data.related
                     if (related.isNotEmpty()) item(key = "related") {
