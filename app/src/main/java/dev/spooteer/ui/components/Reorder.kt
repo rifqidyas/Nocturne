@@ -8,7 +8,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,35 +26,49 @@ import dev.spooteer.i18n.tr
 import sh.calvin.reorderable.ReorderableCollectionItemScope
 
 /**
- * A list the user puts in order by dragging. [items] follows [source] (the queue, the stored
- * playlist), except while a song is being dragged: then it is the user's own order, and it
- * stays so after the drop until [source] changes (the new order arriving from the player or
- * the store), so the list never jumps back for a moment.
+ * A list the user puts in order by dragging. [items] is [source] (the queue, the stored
+ * playlist) or, once a song has been dragged, the user's own order, which stays until
+ * [source] changes (the new order arriving from the player or the store), so the list never
+ * jumps back for a moment.
+ *
+ * The user's order is tied to the source it was made on: when the source changes (a song is
+ * removed, the queue moves on) [items] is the new source in the very same frame. Keeping the
+ * old order one frame longer showed a removed song's row and crashed the playlist screen.
  */
 @Stable
 class DragOrder<T>(source: List<T>) {
-    var items by mutableStateOf(source)
+    /** Set by [rememberDragOrder] on every composition; the caller recomposes when it changes. */
+    internal var source: List<T> = source
+    private var own by mutableStateOf<List<T>?>(null)
+    private var ownFor: List<T>? = null
+
+    val items: List<T>
+        get() = own?.takeIf { ownFor === source } ?: source
+
     var dragging by mutableStateOf(false)
         internal set
-    internal var lastSource: List<T> = source
 
     /** While dragging: [from] took the place of [to] (keys of the rows); [canMove] may refuse. */
     fun move(from: LazyListItemInfo, to: LazyListItemInfo, keyOf: (T) -> Any, canMove: (T, T) -> Boolean = { _, _ -> true }) {
-        val a = items.indexOfFirst { keyOf(it) == from.key }
-        val b = items.indexOfFirst { keyOf(it) == to.key }
-        if (a < 0 || b < 0 || a == b || !canMove(items[a], items[b])) return
-        items = items.toMutableList().apply { add(b, removeAt(a)) }
+        val now = items
+        val a = now.indexOfFirst { keyOf(it) == from.key }
+        val b = now.indexOfFirst { keyOf(it) == to.key }
+        if (a < 0 || b < 0 || a == b || !canMove(now[a], now[b])) return
+        ownFor = source
+        own = now.toMutableList().apply { add(b, removeAt(a)) }
+    }
+
+    /** Back to [source] (the new order wasn't saved). */
+    fun reset() {
+        own = null
     }
 }
 
+/** [source] should be remembered: a new list (by identity) drops the user's order. */
 @Composable
 fun <T> rememberDragOrder(source: List<T>): DragOrder<T> {
     val order = remember { DragOrder(source) }
-    LaunchedEffect(source, order.dragging) {
-        if (order.dragging || source == order.lastSource) return@LaunchedEffect
-        order.lastSource = source
-        order.items = source
-    }
+    order.source = source
     return order
 }
 

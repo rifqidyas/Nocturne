@@ -173,7 +173,7 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
                         before = now.getOrNull(at + 1)?.let { editIds[it.index] }, after = now.getOrNull(at - 1)?.let { editIds[it.index] })
                 }.onFailure {
                     Toast.makeText(context, tr("Urutan tidak tersimpan di YouTube Music", "The order wasn't saved on YouTube Music"), Toast.LENGTH_LONG).show()
-                    dragOrder.items = sorted
+                    dragOrder.reset()
                 }
             }
         }

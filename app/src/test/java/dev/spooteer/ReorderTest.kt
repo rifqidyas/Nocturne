@@ -4,6 +4,8 @@ import dev.spooteer.data.local.PlaylistOrder
 import dev.spooteer.data.model.LocalPlaylist
 import dev.spooteer.data.model.Track
 import dev.spooteer.playback.QueueOrder
+import androidx.compose.foundation.lazy.LazyListItemInfo
+import dev.spooteer.ui.components.DragOrder
 import dev.spooteer.ui.components.QueueEntry
 import dev.spooteer.ui.components.queueEntries
 import dev.spooteer.ui.components.trackKeys
@@ -76,6 +78,34 @@ class ReorderTest {
         assertEquals("a" to 4, PlaylistOrder.movedOne(before, listOf("b", "c", "d", "e", "a")))
         assertNull(PlaylistOrder.movedOne(before, before))
         assertNull(PlaylistOrder.movedOne(before, listOf("b", "a", "c", "e", "d")))
+    }
+
+    private fun row(key: String) = object : LazyListItemInfo {
+        override val index = 0
+        override val key: Any = key
+        override val offset = 0
+        override val size = 0
+    }
+
+    @Test fun removingASongShowsTheNewListAtOnce() {
+        val songs = listOf(t("a"), t("b"), t("c"))
+        val keys = trackKeys(songs)
+        val before = songs.withIndex().toList()
+        val order = DragOrder(before)
+        order.move(row(keys[0]), row(keys[2]), keyOf = { keys[it.index] })
+        assertEquals("bca", ids(order.items.map { it.value }))
+        // Same list: your order stays until the store has saved it.
+        order.source = before
+        assertEquals("bca", ids(order.items.map { it.value }))
+        // "c" removed: the old order (with c's row) must not be shown, not even for one frame.
+        val after = listOf(t("a"), t("b")).withIndex().toList()
+        order.source = after
+        assertEquals(after, order.items)
+        // A save that failed puts the list back.
+        order.move(row(keys[0]), row(keys[1]), keyOf = { keys[it.index] })
+        assertEquals("ba", ids(order.items.map { it.value }))
+        order.reset()
+        assertEquals(after, order.items)
     }
 
     @Test fun rowKeysStayWithTheSong() {
