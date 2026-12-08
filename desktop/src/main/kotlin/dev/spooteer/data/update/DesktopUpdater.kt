@@ -116,11 +116,15 @@ class AppUpdater(
         _state.value = UpdateState.Available(s.release)
     }
 
-    /** Starts the installer and closes Nocturne, so the installer can replace its files. */
+    /**
+     * Starts the installer and closes Nocturne, so the installer can replace its files.
+     * The installer (Inno Setup) updates the folder Nocturne is in, on any drive, showing only
+     * its progress, and opens Nocturne again when it's done.
+     */
     fun install(file: File) {
         runCatching {
             if (file.name.endsWith(".msi", ignoreCase = true)) ProcessBuilder("msiexec", "/i", file.absolutePath).start()
-            else ProcessBuilder(file.absolutePath).start()
+            else ProcessBuilder(installerCommand(file.absolutePath)).start()
             Runtime.getRuntime().halt(0)
         }.onFailure { _state.value = UpdateState.Failed(null, UpdateState.Reason.INVALID_FILE) }
     }
@@ -198,6 +202,9 @@ class AppUpdater(
                 pageUrl = o.str("html_url").orEmpty(),
             )
         }
+
+        /** The update needs no questions: same folder, same choices as the first install. */
+        fun installerCommand(path: String) = listOf(path, "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS")
 
         fun isNewer(remote: String, current: String): Boolean {
             fun parts(v: String) = v.removePrefix("v").substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }

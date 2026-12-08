@@ -118,12 +118,45 @@ dependencies {
 
 tasks.test { testLogging.showStandardStreams = true }
 
+/**
+ * The Windows installer: build/inno/Nocturne-<version>.exe, made with Inno Setup 6 from the
+ * app folder of createDistributable (see installer/Nocturne.iss for why not jpackage's MSI).
+ * ISCC.exe is found in the usual install folders, or set the ISCC environment variable.
+ */
+val packageInno = tasks.register<Exec>("packageInno") {
+    group = "compose desktop"
+    description = "Builds the Windows installer with Inno Setup."
+    dependsOn("createDistributable")
+    val script = project.file("installer/Nocturne.iss")
+    val app = layout.buildDirectory.dir("compose/binaries/main/app/Nocturne").get().asFile
+    val out = layout.buildDirectory.dir("inno").get().asFile
+    val iscc = listOfNotNull(
+        System.getenv("ISCC"),
+        System.getenv("LOCALAPPDATA")?.let { "$it\\Programs\\Inno Setup 6\\ISCC.exe" },
+        "C:\\Program Files (x86)\\Inno Setup 6\\ISCC.exe",
+        "C:\\Program Files\\Inno Setup 6\\ISCC.exe",
+    ).map(::File).firstOrNull { it.isFile }
+    inputs.file(script)
+    inputs.dir(app)
+    outputs.dir(out)
+    executable = iscc?.path ?: "ISCC.exe"
+    args(
+        "/Q",
+        "/DAppVersion=$nocturneVersion",
+        "/DSourceDir=$app",
+        "/DOutputDir=$out",
+        "/DIconFile=${project.file("icons/nocturne.ico")}",
+        script.path,
+    )
+}
+
 compose.desktop {
     application {
         mainClass = "dev.spooteer.desktop.MainKt"
         jvmArgs += listOf("-Xmx768m", "-Dfile.encoding=UTF-8")
         nativeDistributions {
-            targetFormats(TargetFormat.Msi, TargetFormat.Exe)
+            // The installer people download is made by packageInno (Inno Setup), not by these.
+            targetFormats(TargetFormat.Msi)
             packageName = "Nocturne"
             packageVersion = nocturneVersion
             description = "Pemutar musik tanpa iklan"
