@@ -1,5 +1,6 @@
 package dev.spooteer.playback
 
+import dev.spooteer.audio.CrossfadeCurve
 import javafx.application.Platform
 import javafx.scene.media.Media
 import javafx.scene.media.MediaPlayer
@@ -7,9 +8,6 @@ import javafx.util.Duration
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
  * Plays one local audio file at a time with JavaFX Media (AAC / M4A decoded by Windows).
@@ -51,8 +49,8 @@ class AudioEngine {
                 durationMs = media.duration.toMillis().takeIf { it.isFinite() }?.toLong() ?: 0
                 if (startMs > 0) p.seek(Duration.millis(startMs.toDouble()))
                 if (playWhenReady) p.play()
-                // Equal-power curve: the two songs together stay about as loud as one.
-                if (fadeInMs > 0) fade(p, fadeInMs, keepGoing = { player === p }) { t -> volume * sin(t * PI / 2) }
+                // Rises while the old song falls (CrossfadeCurve, the same as on Android).
+                if (fadeInMs > 0) fade(p, fadeInMs, keepGoing = { player === p }) { t -> volume * CrossfadeCurve.`in`(t) }
                 listener.onReady(durationMs)
             }
             p.setOnEndOfMedia { if (gen == generation) listener.onEnded() }
@@ -76,7 +74,7 @@ class AudioEngine {
             val close = { if (fading.remove(p)) p.dispose() }
             p.setOnEndOfMedia { close() }
             p.setOnError { close() }
-            fade(p, ms, keepGoing = { p in fading }, done = close) { t -> from * cos(t * PI / 2) }
+            fade(p, ms, keepGoing = { p in fading }, done = close) { t -> from * CrossfadeCurve.out(t) }
         }
     }
 

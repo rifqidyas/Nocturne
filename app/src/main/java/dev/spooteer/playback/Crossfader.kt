@@ -7,15 +7,13 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
+import dev.spooteer.audio.CrossfadeCurve
 import dev.spooteer.playback.QueueItems.asVideo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
  * Crossfade with two ExoPlayers, since one player can't play two songs at once.
@@ -147,9 +145,9 @@ class Crossfader(
                     val t = ((System.currentTimeMillis() - start).toFloat() / ms).coerceIn(0f, 1f)
                     // Paused or skipped during the fade: end the old song now.
                     if (!b.playWhenReady || t >= 1f) break
-                    // Equal-power curve: both songs together stay about as loud as one.
-                    a.volume = from * cos(t * PI / 2).toFloat()
-                    b.volume = sin(t * PI / 2).toFloat()
+                    // The old song falls faster than the new one rises (CrossfadeCurve).
+                    a.volume = from * CrossfadeCurve.out(t.toDouble()).toFloat()
+                    b.volume = CrossfadeCurve.`in`(t.toDouble()).toFloat()
                     delay(40)
                 }
             } finally {
