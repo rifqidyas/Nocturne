@@ -24,8 +24,8 @@ android {
         applicationId = "dev.nocturne.music"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.5.2"
+        versionCode = 10
+        versionName = "1.5.3"
         // GitHub repo whose Releases the in-app updater checks ("owner/name").
         buildConfigField("String", "UPDATE_REPO", "\"rifqidyas/Nocturne\"")
     }
@@ -79,7 +79,7 @@ dependencies {
 
     // "Hubungkan laptop": scans the QR code shown by Nocturne on Windows (camera + ZXing, no Google services).
     implementation("com.journeyapps:zxing-android-embedded:4.3.0") { isTransitive = false }
-    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.google.zxing:core:3.5.4")
     // Drag and drop to put the queue and playlists in order (Android and Windows).
     implementation("sh.calvin.reorderable:reorderable:3.1.0")
 
@@ -94,11 +94,11 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     implementation("androidx.core:core-ktx:1.17.0")
-    implementation("androidx.activity:activity-compose:1.11.0")
+    implementation("androidx.activity:activity-compose:1.12.4")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
-    implementation("androidx.navigation:navigation-compose:2.9.5")
-    implementation("androidx.browser:browser:1.9.0") // Custom Tabs for Spotify login
+    implementation("androidx.navigation:navigation-compose:2.9.8")
+    implementation("androidx.browser:browser:1.10.0") // Custom Tabs for Spotify login
 
     // Playback, background media session, offline downloads
     val media3 = "1.8.0"
@@ -110,13 +110,13 @@ dependencies {
     // Networking & JSON
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     // Images (lightweight, memory + disk cache)
     implementation("io.coil-kt.coil3:coil-compose:3.3.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.3.0")
     // Colour of the playing song's artwork (background gradients), ~50 KB.
-    implementation("androidx.palette:palette-ktx:1.0.0")
+    implementation("androidx.palette:palette:1.1.0")
 
     // Same audio source Spotube's built-in "NewPipe YouTube" plugin uses
     implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
