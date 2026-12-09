@@ -60,6 +60,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
@@ -235,6 +237,8 @@ fun SpooteerRoot(player: PlayerController) {
         setOpen(open, velocityPx)
     }
     val sheetVisible by remember { derivedStateOf { sheet.value < 1f } }
+    // The mini player's place on screen: the full player grows out of it (and back into it).
+    var miniBounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     // The full player is built ~1 s after start (while you aren't looking), so opening it
     // later doesn't stall on its first frame.
     var prewarm by remember { mutableStateOf(false) }
@@ -370,7 +374,8 @@ fun SpooteerRoot(player: PlayerController) {
                     else MiniPlayer(
                         ui, player, onOpen = { setOpen(true) },
                         // Swipe up on the mini player to open the full player (no handle needed).
-                        modifier = Modifier.draggable(
+                        // Its place on screen is where the full player grows from.
+                        modifier = Modifier.onGloballyPositioned { miniBounds = it.boundsInRoot() }.draggable(
                             drag, Orientation.Vertical,
                             onDragStopped = { velocity -> releaseSheet(velocity) },
                         ),
@@ -387,18 +392,30 @@ fun SpooteerRoot(player: PlayerController) {
             Box(
                 Modifier.fillMaxSize()
                     .graphicsLayer {
-                        // Hidden = fully below the screen (drawn nowhere, not touchable).
-                        translationY = sheet.value * heightPx
-                        // Rounded top edge while it's partly pulled, like a sheet.
-                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                        // The player grows out of the mini player: a pill at the mini player's place
+                        // and size that widens and rises to the full screen while its corners
+                        // straighten (and shrinks back into it when closed or swiped down).
+                        // Hidden = drawn nowhere, not touchable.
+                        val open = 1f - sheet.value
+                        val r = playerBounds(miniBounds, size.width, size.height, open)
+                        translationY = r.top
+                        val pill = (miniBounds.height.takeIf { it > 0f } ?: 66.dp.toPx()) / 2f
+                        shape = PillAt(r.left, r.right, r.height, lerpFloat(pill, 0f, open))
                         clip = sheet.value > 0f
                     }
                     // Hidden (pre-built) player: kept ready but not drawn at all, so it costs the GPU nothing.
-                    .drawWithContent { if (sheet.value < 1f) drawContent() }
+                    .drawWithContent {
+                        if (sheet.value >= 1f) return@drawWithContent
+                        // At first the pill looks like the mini player, then the player fades in over it.
+                        val open = 1f - sheet.value
+                        if (open < 1f) drawRect(MiniPlayerColor.copy(alpha = (open / 0.12f).coerceIn(0f, 1f)))
+                        drawContent()
+                    }
                     // Open player: taps on its empty areas must not reach the screen underneath.
                     .then(if (sheetVisible) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier)
                     .then(if (sheetVisible) Modifier else Modifier.clearAndSetSemantics { }),
             ) {
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((1f - sheet.value - 0.04f) / 0.3f).coerceIn(0f, 1f) }) {
                 ForceDarkColors {
                     NowPlayingScreen(
                         ui, player,
@@ -413,6 +430,7 @@ fun SpooteerRoot(player: PlayerController) {
                             nav.openCollection(ref)
                         },
                     )
+                }
                 }
             }
         }
@@ -543,4 +561,41 @@ private fun BottomBar(nav: NavHostController) {
             }
         }
     }
+}
+
+// ---- Full player growing out of the mini player -------------------------------------------
+
+/** The mini player's colour (dark end of its gradient): what the pill looks like at first. */
+private val MiniPlayerColor = Color(0xFF1A1D23)
+
+private fun lerpFloat(a: Float, b: Float, t: Float) = a + (b - a) * t
+
+/**
+ * Where the full player is drawn when it's [open] (0 = closed, 1 = open), in screen pixels:
+ * from the mini player's bounds to the whole screen. Without a mini player on screen it comes
+ * up from below the screen, as before.
+ */
+private fun playerBounds(mini: androidx.compose.ui.geometry.Rect, w: Float, h: Float, open: Float): androidx.compose.ui.geometry.Rect {
+    val from = if (mini.width > 0f && mini.height > 0f) mini else androidx.compose.ui.geometry.Rect(0f, h, w, h * 1.1f)
+    return androidx.compose.ui.geometry.Rect(
+        lerpFloat(from.left, 0f, open), lerpFloat(from.top, 0f, open),
+        lerpFloat(from.right, w, open), lerpFloat(from.bottom, h, open),
+    )
+}
+
+/**
+ * A rounded rectangle from [left] to [right], [height] tall, at the top of the layer (the
+ * layer itself is moved down to the rectangle's top).
+ */
+private class PillAt(val left: Float, val right: Float, val height: Float, val corner: Float) : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(
+        size: androidx.compose.ui.geometry.Size,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        density: androidx.compose.ui.unit.Density,
+    ) = androidx.compose.ui.graphics.Outline.Rounded(
+        androidx.compose.ui.geometry.RoundRect(left, 0f, right, height, androidx.compose.ui.geometry.CornerRadius(corner)),
+    )
+
+    override fun equals(other: Any?) = other is PillAt && other.left == left && other.right == right && other.height == height && other.corner == corner
+    override fun hashCode() = ((left.hashCode() * 31 + right.hashCode()) * 31 + height.hashCode()) * 31 + corner.hashCode()
 }

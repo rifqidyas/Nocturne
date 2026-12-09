@@ -1,6 +1,17 @@
 package dev.spooteer.ui.desktop
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
+import coil3.compose.AsyncImage
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import dev.spooteer.ui.theme.rememberArtworkColor
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,7 +56,7 @@ import dev.spooteer.ui.screens.openArtistOf
 
 /**
  * Full window "Sedang diputar": big lyrics in the middle (or the queue), the song and
- * controls along the bottom. Always dark, on a plain blue gradient.
+ * controls along the bottom. Always dark, on the song's blurred cover tinted with its colour.
  */
 @Composable
 fun NowPlayingFull(
@@ -62,12 +73,32 @@ fun NowPlayingFull(
     val c = context.container
     val settings = c.store.state.collectAsStateWithLifecycle().value.settings
     var tab by remember(startTab) { mutableIntStateOf(startTab) }
-    Column(
-        Modifier.fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF102641), Color(0xFF0B1729), Color(0xFF0A1220))))
+    // The song's main colour (read only while drawing, so a new song fades without recomposing).
+    val art = rememberArtworkColor(track.artworkUrl, Color(0xFF102641))
+    Box(
+        Modifier.fillMaxSize().background(Color(0xFF0A1220))
             // Clicks on empty space don't fall through to the page underneath.
             .clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) {},
     ) {
+        // Background: the song's cover, filling the window and moderately blurred.
+        Crossfade(track.artworkUrl, animationSpec = tween(500), label = "cover") { url ->
+            if (url != null) AsyncImage(
+                ImageRequest.Builder(LocalPlatformContext.current).data(url).size(256).build(), null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().blur(28.dp, BlurredEdgeTreatment.Rectangle),
+            )
+        }
+        // Then the song's main colour over it, darker towards the bottom, so the white lyrics
+        // and controls stay easy to read on any cover.
+        Box(Modifier.fillMaxSize().drawBehind {
+            val tint = art.value
+            drawRect(Brush.verticalGradient(listOf(
+                lerp(tint, Color.Black, 0.35f).copy(alpha = 0.62f),
+                lerp(tint, Color.Black, 0.6f).copy(alpha = 0.74f),
+                lerp(tint, Color.Black, 0.82f).copy(alpha = 0.9f),
+            )))
+        })
+    Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             DkIconButton(Icons.Default.KeyboardArrowDown, tr("Tutup (Esc)", "Close (Esc)"), onClose, tint = Color(0xFFB8CCE2), size = 42.dp, iconSize = 24.dp)
             Text(
@@ -113,5 +144,6 @@ fun NowPlayingFull(
                 }
             }
         }
+    }
     }
 }

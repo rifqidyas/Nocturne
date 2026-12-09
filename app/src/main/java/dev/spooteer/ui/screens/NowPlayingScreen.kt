@@ -450,7 +450,7 @@ fun NowPlayingScreen(
                 androidx.compose.animation.slideOutVertically(tween(180)) { it / 14 },
         ) {
             lyrics?.let {
-                FullscreenLyrics(track, it, roman, ui, player, tintState, local.settings) { fullscreenLyrics = false }
+                FullscreenLyrics(track, it, roman, ui, player, tintState, local.settings, lite) { fullscreenLyrics = false }
             }
         }
     }
@@ -484,7 +484,7 @@ private fun LyricLineWithRoman(
 private fun FullscreenLyrics(
     track: dev.spooteer.data.model.Track, lyrics: Lyrics, roman: List<String?>,
     ui: PlayerUi, player: PlayerController, tint: androidx.compose.runtime.State<Color>,
-    settings: dev.spooteer.data.local.AppSettings, onClose: () -> Unit,
+    settings: dev.spooteer.data.local.AppSettings, lite: Boolean, onClose: () -> Unit,
 ) {
     // Screen stays on; "Sembunyikan status bar" hides the clock and battery meanwhile.
     LyricsScreenMode(hideStatusBar = settings.hideStatusBarInLyrics)
@@ -548,9 +548,13 @@ private fun FullscreenLyrics(
                 }
             }
 
+            // Where the song is (drag to move), the same bar as in the player.
+            Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+                SeekBar(player, ui.isPlaying, active = true, lite = lite)
+            }
             // Small controls so you don't have to leave the lyrics.
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 40.dp, vertical = 14.dp),
+                Modifier.fillMaxWidth().padding(start = 40.dp, end = 40.dp, top = 6.dp, bottom = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = player::previous) { Icon(Icons.Default.SkipPrevious, tr("Sebelumnya", "Previous"), modifier = Modifier.size(30.dp)) }
