@@ -398,7 +398,9 @@ fun SpooteerRoot(player: PlayerController) {
                         // Hidden = drawn nowhere, not touchable.
                         val open = 1f - sheet.value
                         val r = playerBounds(miniBounds, size.width, size.height, open)
-                        translationY = r.top
+                        // Closed: below the screen, so it never catches taps or swipes meant for the
+                        // mini player (it would sit invisibly right on top of it).
+                        translationY = if (sheet.value >= 1f) size.height else r.top
                         val pill = (miniBounds.height.takeIf { it > 0f } ?: 66.dp.toPx()) / 2f
                         shape = PillAt(r.left, r.right, r.height, lerpFloat(pill, 0f, open))
                         clip = sheet.value > 0f
