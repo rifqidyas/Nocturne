@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
  *  (b) A playlist/album/search list counts as yours: Autoplay starts after it ends.
  *  (c) Topped up when 5 or fewer are left; songs played this session are never repeated.
  *  (e) Off when the Autoplay setting is off.  (f) Songs only, no official videos.
+ *  (g) Off while Repeat (the whole list) is on: the list starts again after its last song.
  *
  * Runs in the playback service, so it also works with the screen off.
  */
@@ -50,6 +51,15 @@ class AutoQueue(
     }
 
     /**
+     * Repeat (the whole list) on: after the last song the list starts again from its first song,
+     * so Autoplay songs already added after the current one are taken out.
+     */
+    override fun onRepeatModeChanged(repeatMode: Int) {
+        if (repeatMode != Player.REPEAT_MODE_ALL) { check(); return }
+        after().filter { player.getMediaItemAt(it).isAuto }.sortedDescending().forEach { player.removeMediaItem(it) }
+    }
+
+    /**
      * Songs still to play, in play order. With shuffle on this is not
      * "index + 1 until the end": using that made Autoplay think a shuffled
      * playlist had ended and mix ~25 other songs into it.
@@ -67,6 +77,7 @@ class AutoQueue(
     /** Rules (1), (a), (b), (c), (e). */
     fun check() {
         if (!c.store.state.value.settings.autoplay || player.mediaItemCount == 0) return
+        if (player.repeatMode == Player.REPEAT_MODE_ALL) return                 // the list repeats
         val range = after()
         if (range.any { !player.getMediaItemAt(it).isAuto }) return            // your songs still ahead
         if (range.count { player.getMediaItemAt(it).isAuto } > 5) return       // enough left
@@ -81,8 +92,8 @@ class AutoQueue(
                 .getOrDefault(emptyList())
                 .filter { it.id !in exclude }
             if (songs.isEmpty()) return@launch
-            // The user may have queued something while we were fetching: rule (2) wins.
-            if (after().any { !player.getMediaItemAt(it).isAuto }) return@launch
+            // The user may have queued something (rule 2) or turned Repeat on while we were fetching.
+            if (player.repeatMode == Player.REPEAT_MODE_ALL || after().any { !player.getMediaItemAt(it).isAuto }) return@launch
             songs.forEach { c.trackRegistry[it.id] = it }
             player.addMediaItems(songs.map { playable(QueueItems.forTrack(it, auto = true)) })
         }

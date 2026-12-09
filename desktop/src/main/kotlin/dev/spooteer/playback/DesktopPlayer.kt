@@ -214,7 +214,11 @@ class PlayerController(context: Context) {
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
             else -> Player.REPEAT_MODE_OFF
         }
+        // Repeat (the whole list): after the last song it starts again from the first one,
+        // so Autoplay songs already added after the current one are taken out.
+        if (repeatMode == Player.REPEAT_MODE_ALL) removeAutoAfterCurrent() else checkAutoplay()
         publish()
+        prefetch()
     }
 
     fun setVideoMode(enabled: Boolean) = Unit
@@ -448,6 +452,7 @@ class PlayerController(context: Context) {
     /** Nothing of yours after the current song: add similar songs (topped up when 5 or fewer are left). */
     private fun checkAutoplay() {
         if (!c.store.state.value.settings.autoplay || items.isEmpty()) return
+        if (repeatMode == Player.REPEAT_MODE_ALL) return   // the list repeats
         val after = items.drop(index + 1)
         if (after.any { !it.auto }) return
         if (after.count { it.auto } > 5) return
@@ -463,7 +468,7 @@ class PlayerController(context: Context) {
                 .getOrDefault(emptyList())
                 .filter { it.id !in exclude }
             if (songs.isEmpty()) return@launch
-            if (items.drop(index + 1).any { !it.auto }) return@launch
+            if (repeatMode == Player.REPEAT_MODE_ALL || items.drop(index + 1).any { !it.auto }) return@launch
             songs.forEach { c.trackRegistry[it.id] = it }
             var seq = (items.maxOfOrNull { it.seq } ?: 0.0) + 1
             songs.forEach { items += Item(it, auto = true, userQueued = false, seq = seq++) }
