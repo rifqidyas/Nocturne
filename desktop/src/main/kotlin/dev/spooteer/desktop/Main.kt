@@ -86,10 +86,29 @@ fun main() {
         val windowState = rememberWindowState(size = DpSize(1360.dp, 860.dp), position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center))
         val mini by desktopNav.miniPlayer
         var pinned by remember { mutableStateOf(true) }
+        // "Perkecil": the even smaller mini player, remembered for next time.
+        val miniPrefs = remember { dev.spooteer.data.local.PropertiesFile(java.io.File(context.filesDir, "mini_player.properties")) }
+        var miniSmall by remember { mutableStateOf(miniPrefs.get("small") == "true") }
         // Mini player: a small window instead of the main one (the main window keeps its place).
-        if (mini) Window(
+        if (mini) {
+            val miniState = rememberWindowState(
+                size = if (miniSmall) dev.spooteer.ui.desktop.MiniPlayerSize.Small else dev.spooteer.ui.desktop.MiniPlayerSize.Normal,
+                position = WindowPosition.Aligned(androidx.compose.ui.Alignment.BottomEnd),
+            )
+            fun toggleSize() {
+                miniSmall = !miniSmall
+                miniPrefs.put("small", miniSmall.toString())
+                val old = miniState.size
+                val new = if (miniSmall) dev.spooteer.ui.desktop.MiniPlayerSize.Small else dev.spooteer.ui.desktop.MiniPlayerSize.Normal
+                // Keep the window's bottom-right corner where it is (it sits in the screen's corner).
+                (miniState.position as? WindowPosition.Absolute)?.let { p ->
+                    miniState.position = WindowPosition.Absolute(p.x + old.width - new.width, p.y + old.height - new.height)
+                }
+                miniState.size = new
+            }
+        Window(
             onCloseRequest = { desktopNav.miniPlayer.value = false },
-            state = rememberWindowState(size = DpSize(520.dp, 230.dp), position = WindowPosition.Aligned(androidx.compose.ui.Alignment.BottomEnd)),
+            state = miniState,
             title = "Nocturne",
             icon = icon,
             resizable = false,
@@ -104,10 +123,14 @@ fun main() {
             CompositionLocalProvider(LocalContext provides context) {
                 SpooteerTheme(ThemeMode.DARK, dynamic = false) {
                     androidx.compose.material3.MaterialTheme(typography = androidx.compose.material3.MaterialTheme.typography.inInter()) {
-                        dev.spooteer.ui.desktop.MiniPlayer(player, pinned, onPin = { pinned = !pinned }, onExpand = { desktopNav.miniPlayer.value = false })
+                        dev.spooteer.ui.desktop.MiniPlayer(
+                            player, pinned, onPin = { pinned = !pinned }, onExpand = { desktopNav.miniPlayer.value = false },
+                            small = miniSmall, onToggleSize = ::toggleSize,
+                        )
                     }
                 }
             }
+        }
         }
         Window(
             visible = !mini,
