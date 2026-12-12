@@ -1,0 +1,327 @@
+package dev.spooteer.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.spooteer.container
+import dev.spooteer.data.account.AccountException
+import dev.spooteer.data.account.AccountState
+import dev.spooteer.data.account.GoogleSignIn
+import dev.spooteer.data.account.SyncStatus
+import dev.spooteer.i18n.tr
+import dev.spooteer.ui.theme.Sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * "Akun Nocturne" in Settings (phone and Windows): sign in to keep your playlists and liked
+ * songs the same on every device.
+ */
+@Composable
+fun NocturneAccountCard(modifier: Modifier = Modifier) {
+    val c = LocalContext.current.container
+    val state by c.account.state.collectAsStateWithLifecycle()
+    val status by c.sync.status.collectAsStateWithLifecycle()
+    var showLogin by remember { mutableStateOf(false) }
+    var confirmSignOut by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    // "2 menit lalu" stays current.
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { delay(30_000); now = System.currentTimeMillis() } }
+
+    val user = state as? AccountState.SignedIn
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Sp.Card).padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF1E4E8C), Color(0xFF4BB8FA)))),
+                contentAlignment = Alignment.Center,
+            ) {
+                val photo = user?.photoUrl
+                if (photo != null) coil3.compose.AsyncImage(photo, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                else Icon(Icons.Default.CloudSync, null, tint = Color.White)
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(tr("Akun Nocturne", "Nocturne account"), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    when {
+                        state == AccountState.Unavailable -> tr("Belum tersedia di versi ini", "Not available in this build")
+                        user == null -> tr("Sinkronkan playlist dan lagu disukai antara HP dan Windows", "Sync playlists and liked songs between phone and Windows")
+                        else -> user.name?.let { "$it · ${user.email.orEmpty()}" } ?: user.email.orEmpty()
+                    },
+                    style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+                if (user != null) Text(
+                    statusText(status, now), style = MaterialTheme.typography.bodySmall,
+                    color = if (status is SyncStatus.Failed) MaterialTheme.colorScheme.error else Sp.TextMuted,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (state == AccountState.SignedOut) {
+                Spacer(Modifier.width(10.dp))
+                Button(
+                    onClick = { showLogin = true }, shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = Sp.Accent, contentColor = Sp.OnAccent),
+                ) { Text(tr("Masuk", "Sign in")) }
+            }
+        }
+        if (user != null) Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = { c.sync.syncNow() }, enabled = status != SyncStatus.Syncing) { Text(tr("Sinkronkan sekarang", "Sync now"), color = Sp.Accent) }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { confirmSignOut = true }) { Text(tr("Keluar", "Sign out"), color = Sp.Text) }
+            TextButton(onClick = { confirmDelete = true }) { Text(tr("Hapus akun", "Delete account"), color = MaterialTheme.colorScheme.error) }
+        }
+    }
+
+    if (showLogin) LoginDialog(onDone = { showLogin = false })
+
+    if (confirmSignOut) {
+        val scope = rememberCoroutineScope()
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Text(tr("Keluar dari akun?", "Sign out?")) },
+            text = { Text(tr(
+                "Playlist dan lagu disukai tetap tersimpan di perangkat ini, tapi tidak tersinkron lagi sampai Anda masuk kembali.",
+                "Your playlists and liked songs stay on this device, but stop syncing until you sign in again.",
+            )) },
+            confirmButton = { TextButton(onClick = { confirmSignOut = false; scope.launch { c.account.signOut() } }) { Text(tr("Keluar", "Sign out")) } },
+            dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text(tr("Batal", "Cancel")) } },
+            containerColor = Sp.CardHigh,
+        )
+    }
+
+    if (confirmDelete) DeleteAccountDialog(onDone = { confirmDelete = false })
+}
+
+private fun statusText(status: SyncStatus, now: Long): String = when (status) {
+    SyncStatus.Off -> tr("Sinkronisasi belum berjalan", "Sync hasn't started")
+    SyncStatus.Syncing -> tr("Menyinkronkan…", "Syncing…")
+    SyncStatus.Offline -> tr("Offline · perubahan dikirim saat tersambung", "Offline · changes are sent when you're back online")
+    is SyncStatus.Failed -> status.message
+    is SyncStatus.Synced -> {
+        val mins = ((now - status.at) / 60_000).coerceAtLeast(0)
+        when {
+            mins < 1 -> tr("Tersinkron · baru saja", "Synced · just now")
+            mins < 60 -> tr("Tersinkron · $mins menit lalu", "Synced · $mins min ago")
+            mins < 24 * 60 -> tr("Tersinkron · ${mins / 60} jam lalu", "Synced · ${mins / 60} h ago")
+            else -> tr("Tersinkron · ${mins / (24 * 60)} hari lalu", "Synced · ${mins / (24 * 60)} days ago")
+        }
+    }
+}
+
+@Composable
+private fun LoginDialog(onDone: () -> Unit) {
+    val context = LocalContext.current
+    val c = context.container
+    val scope = rememberCoroutineScope()
+    var signUp by remember { mutableStateOf(false) }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var info by remember { mutableStateOf<String?>(null) }
+
+    fun attempt(block: suspend () -> Boolean) {
+        if (busy) return
+        busy = true; error = null; info = null
+        scope.launch {
+            try {
+                if (block()) onDone()
+            } catch (e: AccountException) {
+                error = e.message
+            } catch (e: Exception) {
+                error = tr("Gagal: ${e.message ?: e::class.simpleName}", "Failed: ${e.message ?: e::class.simpleName}")
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Sp.Accent, cursorColor = Sp.Accent, focusedLabelColor = Sp.Accent)
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDone() },
+        title = { Text(if (signUp) tr("Buat akun Nocturne", "Create a Nocturne account") else tr("Masuk ke Nocturne", "Sign in to Nocturne")) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    email, { email = it; error = null }, singleLine = true, enabled = !busy,
+                    label = { Text("Email") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    colors = fieldColors, modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    password, { password = it; error = null }, singleLine = true, enabled = !busy,
+                    label = { Text("Password") },
+                    supportingText = if (signUp) ({ Text(tr("Minimal 6 karakter", "At least 6 characters")) }) else null,
+                    visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassword = !showPassword }) {
+                            Icon(
+                                if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                if (showPassword) tr("Sembunyikan password", "Hide password") else tr("Tampilkan password", "Show password"),
+                            )
+                        }
+                    },
+                    colors = fieldColors, modifier = Modifier.fillMaxWidth(),
+                )
+                if (!signUp) TextButton(
+                    onClick = {
+                        if (email.isBlank()) { error = tr("Isi email dulu, lalu tekan Lupa password", "Enter your email first, then tap Forgot password"); return@TextButton }
+                        attempt {
+                            c.account.sendPasswordReset(email)
+                            info = tr("Link untuk mengganti password sudah dikirim ke $email", "A link to reset your password was sent to $email")
+                            false
+                        }
+                    },
+                    enabled = !busy, modifier = Modifier.align(Alignment.End),
+                ) { Text(tr("Lupa password?", "Forgot password?"), color = Sp.Accent) }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
+                info?.let { Text(it, color = Sp.Accent, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = {
+                        attempt {
+                            if (signUp) c.account.signUp(email, password) else c.account.signIn(email, password)
+                            true
+                        }
+                    },
+                    enabled = !busy && email.isNotBlank() && password.isNotEmpty(),
+                    shape = CircleShape, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Sp.Accent, contentColor = Sp.OnAccent),
+                ) {
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Sp.OnAccent, strokeWidth = 2.dp)
+                    else Text(if (signUp) tr("Daftar", "Sign up") else tr("Masuk", "Sign in"))
+                }
+                if (GoogleSignIn.available) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            attempt {
+                                val token = GoogleSignIn.idToken(context) ?: return@attempt false
+                                c.account.signInWithGoogle(token)
+                                true
+                            }
+                        },
+                        enabled = !busy, shape = CircleShape, modifier = Modifier.fillMaxWidth(),
+                    ) { Text(tr("Lanjutkan dengan Google", "Continue with Google"), color = Sp.Text) }
+                }
+                TextButton(onClick = { signUp = !signUp; error = null; info = null }, enabled = !busy, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Text(
+                        if (signUp) tr("Sudah punya akun? Masuk", "Have an account? Sign in") else tr("Belum punya akun? Daftar", "No account yet? Sign up"),
+                        color = Sp.Accent,
+                    )
+                }
+                Text(
+                    tr(
+                        "Playlist dan lagu disukai di perangkat ini akan digabung ke akun Anda.",
+                        "Playlists and liked songs on this device will be merged into your account.",
+                    ),
+                    style = MaterialTheme.typography.bodySmall, color = Sp.TextMuted,
+                )
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDone, enabled = !busy) { Text(tr("Tutup", "Close")) } },
+        containerColor = Sp.CardHigh,
+    )
+}
+
+@Composable
+private fun DeleteAccountDialog(onDone: () -> Unit) {
+    val c = LocalContext.current.container
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDone() },
+        title = { Text(tr("Hapus akun Nocturne?", "Delete your Nocturne account?")) },
+        text = {
+            Column {
+                Text(tr(
+                    "Akun dan semua playlist serta lagu disukai yang tersimpan di akun akan dihapus permanen dan tidak bisa dikembalikan. " +
+                        "Playlist yang ada di perangkat ini tetap tersimpan di perangkat ini.",
+                    "The account and all playlists and liked songs stored in it are deleted permanently and can't be restored. " +
+                        "Playlists on this device stay on this device.",
+                ))
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    busy = true; error = null
+                    scope.launch {
+                        try {
+                            c.account.requireRecentSignIn()
+                            c.sync.deleteRemote()
+                            c.account.deleteAccount()
+                            onDone()
+                        } catch (e: Exception) {
+                            error = e.message ?: tr("Gagal menghapus akun", "Couldn't delete the account")
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                enabled = !busy,
+            ) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Text(tr("Hapus permanen", "Delete permanently"), color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = onDone, enabled = !busy) { Text(tr("Batal", "Cancel")) } },
+        containerColor = Sp.CardHigh,
+    )
+}

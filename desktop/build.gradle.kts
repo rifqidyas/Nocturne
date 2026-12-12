@@ -1,4 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import java.util.Properties
 
 plugins {
     id("org.jetbrains.kotlin.jvm")
@@ -8,7 +9,7 @@ plugins {
 }
 
 /** Same version as the Android app (app/build.gradle.kts). */
-val nocturneVersion = "1.5.3"
+val nocturneVersion = "1.6.0"
 
 /**
  * The Android app's sources that run unchanged on Windows (data layer, most screens).
@@ -28,6 +29,8 @@ val sharedAndroidOnly = listOf(
     // Phone side of "Hubungkan perangkat" (QR scanner, remote player); Windows has LinkUi.kt.
     "dev/spooteer/ui/screens/PhoneLink.kt",
     "dev/spooteer/data/update/**",
+    // Google sign-in: Credential Manager on the phone, the browser on Windows.
+    "dev/spooteer/data/account/GoogleSignIn.kt",
     "dev/spooteer/data/local/PlainStore.kt",
     "dev/spooteer/data/local/SecureStore.kt",
     "dev/spooteer/ui/navigation/**",
@@ -41,16 +44,30 @@ val sharedAndroidOnly = listOf(
     "dev/spooteer/ui/theme/DynamicColors.kt",
 )
 
-/** dev.spooteer.DesktopVersion.NAME, from [nocturneVersion]. */
+/** Nocturne account (Firebase) settings from firebase.properties, see docs/firebase-setup.md. */
+val firebaseProps = Properties().apply {
+    val f = rootProject.file("firebase.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+val firebaseKeys = listOf("apiKey", "databaseUrl", "googleWebClientId", "googleDesktopClientId", "googleDesktopClientSecret")
+    .associateWith { firebaseProps.getProperty(it, "").trim() }
+
+/** dev.spooteer.DesktopVersion.NAME from [nocturneVersion], and the Firebase settings. */
 val generateVersion = tasks.register("generateDesktopVersion") {
     val out = layout.buildDirectory.dir("generated/version")
     val version = nocturneVersion
+    val keys = firebaseKeys
     inputs.property("version", version)
+    inputs.property("firebase", keys.toString())
     outputs.dir(out)
     doLast {
+        fun lit(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\$", "\\\$") + "\""
         out.get().file("DesktopVersion.kt").asFile.apply {
             parentFile.mkdirs()
-            writeText("package dev.spooteer\n\nobject DesktopVersion {\n    const val NAME = \"$version\"\n}\n")
+            writeText(
+                "package dev.spooteer\n\nobject DesktopVersion {\n    const val NAME = \"$version\"\n" +
+                    keys.entries.joinToString("") { (k, v) -> "    const val ${k.uppercase()} = ${lit(v)}\n" } + "}\n"
+            )
         }
     }
 }

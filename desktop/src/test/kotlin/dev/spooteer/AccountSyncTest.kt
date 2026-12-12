@@ -1,0 +1,378 @@
+package dev.spooteer
+
+import android.content.Context
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import dev.spooteer.data.account.AccountDatabase
+import dev.spooteer.data.account.AccountException
+import dev.spooteer.data.account.AccountState
+import dev.spooteer.data.account.LibrarySync
+import dev.spooteer.data.account.NocturneAccount
+import dev.spooteer.data.account.SyncStatus
+import dev.spooteer.data.local.LocalStore
+import dev.spooteer.data.local.PlainStore
+import dev.spooteer.data.local.SecureStore
+import dev.spooteer.data.model.LocalPlaylist
+import dev.spooteer.data.model.Track
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.URLDecoder
+import java.nio.file.Files
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+/**
+ * A phone and a laptop signed in to the same Nocturne account, against a small stand-in for
+ * Firebase (Authentication REST, Realtime Database REST with server timestamps, ordered
+ * queries, multi-path updates, per-user rules and the event stream).
+ */
+class AccountSyncTest {
+    private lateinit var fake: FakeFirebase
+    private val http = OkHttpClient.Builder().readTimeout(30, TimeUnit.SECONDS).build()
+    private val devices = mutableListOf<Device>()
+
+    @Before fun setUp() { fake = FakeFirebase().also { it.start() } }
+
+    @After fun tearDown() {
+        devices.forEach { it.dir.deleteRecursively() }
+        fake.stop()
+    }
+
+    private fun song(n: String) = Track("yt:$n", "Song $n", listOf("Artist"))
+
+    private inner class Device(name: String) {
+        val dir: File = Files.createTempDirectory("nocturne-$name").toFile()
+        val ctx = Context(File(dir, "files").apply { mkdirs() }, File(dir, "cache").apply { mkdirs() })
+        val store = LocalStore(ctx)
+        val plain = PlainStore(ctx)
+        val account = NocturneAccount(
+            http, SecureStore(ctx), plain, apiKey = "test-key", configured = true,
+            identityUrl = "${fake.base}/identity", tokenUrl = "${fake.base}/token",
+        )
+        val sync = LibrarySync(ctx.filesDir, store, account, AccountDatabase(http, account, "${fake.base}/db"), plain)
+
+        fun songs(name: String) = store.state.value.playlists.firstOrNull { it.name == name }?.tracks?.map { it.id.removePrefix("yt:") }
+        fun names() = store.state.value.playlists.map { it.name }.toSet()
+        fun liked() = store.state.value.liked.map { it.id.removePrefix("yt:") }.toSet()
+        fun go() { sync.start(); sync.setForeground(true) }
+
+        init { devices += this }
+    }
+
+    private suspend fun eventually(what: String, timeoutMs: Long = 15_000, check: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < end) {
+            if (check()) return
+            delay(100)
+        }
+        val state = devices.joinToString("\n") { d ->
+            "${d.dir.name}: ${d.account.state.value} ${d.sync.status.value} names=${d.names()} liked=${d.liked()}"
+        }
+        fail("Timed out waiting for: $what\n$state\nserver=${fake.dump().take(3000)}")
+    }
+
+    @Test fun phoneAndLaptopStayInSync() = runBlocking {
+        val phone = Device("phone")
+        val laptop = Device("laptop")
+        phone.store.update { it.copy(
+            playlists = listOf(LocalPlaylist("p1", "Santai", LocalStore.SOURCE_WAVE, listOf(song("A"), song("B"), song("C")))),
+            liked = listOf(song("L1")),
+        ) }
+        laptop.store.update { it.copy(
+            playlists = listOf(LocalPlaylist("p2", "Kerja", LocalStore.SOURCE_WAVE, listOf(song("D")))),
+            liked = listOf(song("L2")),
+        ) }
+
+        // Sign up on the phone, sign in on the laptop: both devices' playlists are merged.
+        phone.account.signUp("teman@example.com", "rahasia1")
+        phone.go()
+        eventually("phone uploaded") { phone.sync.status.value is SyncStatus.Synced && fake.user(phone.account.signedIn!!.uid)?.get("stamp") != null }
+        laptop.account.signIn("teman@example.com", "rahasia1")
+        laptop.go()
+        eventually("both have both playlists") { phone.names() == setOf("Santai", "Kerja") && laptop.names() == setOf("Santai", "Kerja") }
+        eventually("both have both likes") { phone.liked() == setOf("L1", "L2") && laptop.liked() == setOf("L1", "L2") }
+        assertEquals(listOf("A", "B", "C"), laptop.songs("Santai"))
+
+        // A song added on the phone shows up on the laptop within seconds.
+        phone.store.addToPlaylist("p1", listOf(song("X")))
+        eventually("X on the laptop") { laptop.songs("Santai") == listOf("A", "B", "C", "X") }
+
+        // Renamed on the laptop.
+        laptop.store.renamePlaylist("p2", "Kerja Pagi")
+        eventually("rename on the phone") { "Kerja Pagi" in phone.names() }
+
+        // Liked on the laptop, unliked on the phone.
+        laptop.store.toggleLiked(song("L3"))
+        eventually("L3 on the phone") { "L3" in phone.liked() }
+        phone.store.toggleLiked(song("L1"))
+        eventually("L1 gone on the laptop") { laptop.liked() == setOf("L2", "L3") }
+
+        // Deleted on the laptop.
+        laptop.store.deletePlaylist("p1")
+        eventually("Santai gone on the phone") { phone.names() == setOf("Kerja Pagi") }
+
+        // What's stored: server upload times, no passwords, only this user's data.
+        val user = fake.user(phone.account.signedIn!!.uid)!!
+        val node = user["playlists"]!!.jsonObject["p2"]!!.jsonObject
+        assertTrue((node["u"] as JsonPrimitive).content.toLong() > 0)
+        assertTrue("rahasia1" !in fake.dump())
+
+        // Signing out keeps the playlists on the device and stops syncing.
+        laptop.account.signOut()
+        eventually("laptop off") { laptop.sync.status.value == SyncStatus.Off }
+        assertEquals(setOf("Kerja Pagi"), laptop.names())
+        phone.store.addToPlaylist("p2", listOf(song("Y")))
+        eventually("Y uploaded") { fake.dump().contains("yt:Y") }
+        delay(1_500)
+        assertEquals(listOf("D"), laptop.songs("Kerja Pagi"))
+    }
+
+    @Test fun deletingTheAccountRemovesItsDataAndSignsOutOtherDevices() = runBlocking {
+        val phone = Device("phone2")
+        val laptop = Device("laptop2")
+        phone.store.update { it.copy(playlists = listOf(LocalPlaylist("p1", "Santai", LocalStore.SOURCE_WAVE, listOf(song("A"))))) }
+        phone.account.signUp("hapus@example.com", "rahasia1")
+        phone.go()
+        laptop.account.signIn("hapus@example.com", "rahasia1")
+        laptop.go()
+        eventually("laptop has Santai") { laptop.names() == setOf("Santai") }
+        val uid = phone.account.signedIn!!.uid
+
+        phone.account.requireRecentSignIn()
+        phone.sync.deleteRemote()
+        phone.account.deleteAccount()
+        assertEquals(AccountState.SignedOut, phone.account.state.value)
+        assertEquals(null, fake.user(uid))
+
+        // The laptop notices, signs out, and doesn't upload into the deleted account.
+        eventually("laptop signed out") { laptop.account.state.value == AccountState.SignedOut }
+        delay(1_500)
+        assertEquals(null, fake.user(uid))
+        assertEquals(setOf("Santai"), laptop.names()) // still on the laptop itself
+        assertEquals(setOf("Santai"), phone.names())
+    }
+
+    @Test fun wrongPasswordAndExistingEmailGiveClearMessages() = runBlocking {
+        val a = Device("a")
+        a.account.signUp("x@example.com", "rahasia1")
+        a.account.signOut()
+        val wrong = runCatching { a.account.signIn("x@example.com", "salah") }.exceptionOrNull()
+        assertTrue(wrong is AccountException && wrong.code == "INVALID_LOGIN_CREDENTIALS")
+        val exists = runCatching { a.account.signUp("x@example.com", "rahasia2") }.exceptionOrNull()
+        assertTrue(exists is AccountException && exists.code == "EMAIL_EXISTS")
+        assertNotNull(exists!!.message)
+    }
+}
+
+/** Just enough of Firebase Authentication + Realtime Database REST for the tests. */
+private class FakeFirebase {
+    private val json = Json
+    private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    val base: String get() = "http://127.0.0.1:${server.address.port}"
+
+    private var root: JsonElement = JsonNull
+    private val lock = Any()
+    private var clock = 0L
+
+    private data class User(val uid: String, val email: String, val password: String)
+    private val users = ConcurrentHashMap<String, User>() // by email
+    private val refresh = ConcurrentHashMap<String, String>() // refresh token -> uid
+    private val streams = CopyOnWriteArrayList<Pair<String, LinkedBlockingQueue<String>>>()
+
+    fun start() {
+        server.executor = Executors.newCachedThreadPool()
+        server.createContext("/") { ex -> runCatching { handle(ex) }.onFailure { runCatching { ex.close() } } }
+        server.start()
+    }
+
+    fun stop() {
+        streams.forEach { it.second.put(STOP) }
+        server.stop(0)
+        (server.executor as java.util.concurrent.ExecutorService).shutdownNow()
+    }
+
+    fun user(uid: String): JsonObject? = synchronized(lock) { at(root, listOf("users", uid)) as? JsonObject }
+    fun dump(): String = synchronized(lock) { root.toString() }
+
+    private fun now(): Long = synchronized(lock) { maxOf(System.currentTimeMillis(), clock + 1).also { clock = it } }
+
+    private fun token(uid: String): String {
+        val claims = buildJsonObject { put("user_id", uid); put("auth_time", System.currentTimeMillis() / 1000) }
+        return "h." + Base64.getUrlEncoder().withoutPadding().encodeToString(claims.toString().toByteArray()) + ".s"
+    }
+
+    private fun uidOf(token: String?): String? = runCatching {
+        json.parseToJsonElement(String(Base64.getUrlDecoder().decode(token!!.split('.')[1]))).jsonObject["user_id"]!!.jsonPrimitive.content
+    }.getOrNull()
+
+    private fun handle(ex: HttpExchange) {
+        val path = ex.requestURI.rawPath
+        val query = (ex.requestURI.rawQuery ?: "").split("&").filter { "=" in it }
+            .associate { it.substringBefore("=") to URLDecoder.decode(it.substringAfter("="), "UTF-8") }
+        val body = ex.requestBody.readBytes().decodeToString()
+        when {
+            path.startsWith("/identity/") -> identity(ex, path.substringAfter("/identity/"), body)
+            path == "/token" -> tokenRefresh(ex, body)
+            path.startsWith("/db/") -> database(ex, path.removePrefix("/db/").removeSuffix(".json"), query, body)
+            else -> send(ex, 404, "{}")
+        }
+    }
+
+    private fun error(ex: HttpExchange, message: String) = send(ex, 400, """{"error":{"code":400,"message":"$message"}}""")
+
+    private fun session(ex: HttpExchange, u: User) {
+        val r = "r-" + java.util.UUID.randomUUID()
+        refresh[r] = u.uid
+        send(ex, 200, buildJsonObject {
+            put("localId", u.uid); put("email", u.email); put("idToken", token(u.uid)); put("refreshToken", r); put("expiresIn", "3600")
+        }.toString())
+    }
+
+    private fun identity(ex: HttpExchange, method: String, body: String) {
+        val req = json.parseToJsonElement(body).jsonObject
+        val email = req["email"]?.jsonPrimitive?.content
+        val password = req["password"]?.jsonPrimitive?.content
+        when (method) {
+            "accounts:signUp" -> {
+                if (email == null || users.containsKey(email)) return error(ex, "EMAIL_EXISTS")
+                if ((password ?: "").length < 6) return error(ex, "WEAK_PASSWORD : Password should be at least 6 characters")
+                val u = User("uid${users.size + 1}x${System.nanoTime() % 1000}", email, password!!)
+                users[email] = u
+                session(ex, u)
+            }
+            "accounts:signInWithPassword" -> {
+                val u = users[email]
+                if (u == null || u.password != password) return error(ex, "INVALID_LOGIN_CREDENTIALS")
+                session(ex, u)
+            }
+            "accounts:delete" -> {
+                val uid = uidOf(req["idToken"]?.jsonPrimitive?.content) ?: return error(ex, "INVALID_ID_TOKEN")
+                users.values.removeIf { it.uid == uid }
+                refresh.values.removeIf { it == uid }
+                send(ex, 200, "{}")
+            }
+            else -> error(ex, "OPERATION_NOT_ALLOWED")
+        }
+    }
+
+    private fun tokenRefresh(ex: HttpExchange, body: String) {
+        val r = body.split("&").associate { it.substringBefore("=") to URLDecoder.decode(it.substringAfter("="), "UTF-8") }["refresh_token"]
+        val uid = refresh[r] ?: return error(ex, "INVALID_REFRESH_TOKEN")
+        if (users.values.none { it.uid == uid }) return error(ex, "USER_NOT_FOUND")
+        send(ex, 200, buildJsonObject {
+            put("id_token", token(uid)); put("refresh_token", r); put("expires_in", "3600"); put("user_id", uid)
+        }.toString())
+    }
+
+    private fun database(ex: HttpExchange, rawPath: String, query: Map<String, String>, body: String) {
+        val segs = rawPath.split("/").filter { it.isNotEmpty() }
+        val uid = uidOf(query["auth"])
+        // Rules: users/<uid> only for that user.
+        if (segs.size < 2 || segs[0] != "users" || segs[1] != uid) return send(ex, 401, """{"error":"Permission denied"}""")
+        when (ex.requestMethod) {
+            "GET" -> if (ex.requestHeaders.getFirst("Accept") == "text/event-stream") stream(ex, segs) else {
+                var v = synchronized(lock) { at(root, segs) }
+                val startAt = query["startAt"]?.toLong()
+                if (query["orderBy"] == "\"u\"" && startAt != null && v is JsonObject) {
+                    v = JsonObject(v.filterValues { ((it as? JsonObject)?.get("u") as? JsonPrimitive)?.content?.toLongOrNull() ?: 0 >= startAt })
+                }
+                send(ex, 200, v.toString())
+            }
+            "PATCH" -> {
+                val values = json.parseToJsonElement(body).jsonObject
+                synchronized(lock) {
+                    val t = now()
+                    for ((k, v) in values) root = put(root, segs + k.split("/"), resolve(v, t))
+                }
+                notify(segs[1])
+                send(ex, 200, body)
+            }
+            "DELETE" -> {
+                synchronized(lock) { root = put(root, segs, JsonNull) }
+                notify(segs[1])
+                send(ex, 200, "null")
+            }
+            else -> send(ex, 405, "{}")
+        }
+    }
+
+    private fun stream(ex: HttpExchange, segs: List<String>) {
+        val queue = LinkedBlockingQueue<String>()
+        val key = segs.joinToString("/")
+        streams += key to queue
+        ex.responseHeaders.add("Content-Type", "text/event-stream")
+        ex.sendResponseHeaders(200, 0)
+        val out = ex.responseBody
+        try {
+            queue.put(event(segs))
+            while (true) {
+                val e = queue.take()
+                if (e == STOP) break
+                out.write(e.toByteArray()); out.flush()
+            }
+        } catch (_: IOException) {
+        } catch (_: InterruptedException) {
+        } finally {
+            streams.removeIf { it.second === queue }
+            runCatching { ex.close() }
+        }
+    }
+
+    private fun event(segs: List<String>): String {
+        val data = synchronized(lock) { at(root, segs) }
+        return "event: put\ndata: {\"path\":\"/\",\"data\":$data}\n\n"
+    }
+
+    private fun notify(uid: String) {
+        for ((key, queue) in streams) if (key.startsWith("users/$uid/")) queue.put(event(key.split("/")))
+    }
+
+    private fun resolve(e: JsonElement, t: Long): JsonElement = when (e) {
+        is JsonObject -> if ((e[".sv"] as? JsonPrimitive)?.content == "timestamp") JsonPrimitive(t) else JsonObject(e.mapValues { resolve(it.value, t) })
+        else -> e
+    }
+
+    private fun at(e: JsonElement, segs: List<String>): JsonElement =
+        segs.fold(e) { cur, s -> (cur as? JsonObject)?.get(s) ?: return JsonNull }
+
+    private fun put(e: JsonElement, segs: List<String>, v: JsonElement): JsonElement {
+        if (segs.isEmpty()) return v
+        val obj = (e as? JsonObject)?.toMutableMap() ?: mutableMapOf()
+        val child = put(obj[segs[0]] ?: JsonNull, segs.drop(1), v)
+        if (child is JsonNull || (child is JsonObject && child.isEmpty())) obj.remove(segs[0]) else obj[segs[0]] = child
+        return if (obj.isEmpty()) JsonNull else JsonObject(obj)
+    }
+
+    private fun send(ex: HttpExchange, code: Int, body: String) {
+        val bytes = body.toByteArray()
+        ex.responseHeaders.add("Content-Type", "application/json")
+        ex.sendResponseHeaders(code, bytes.size.toLong())
+        ex.responseBody.use { it.write(bytes) }
+    }
+
+    companion object { private const val STOP = "\u0000stop" }
+}

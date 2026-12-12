@@ -96,6 +96,10 @@ fun SettingsScreen(nav: NavHostController) {
                 modifier = Modifier.padding(start = 16.dp, top = 32.dp, bottom = 4.dp),
             )
 
+            Section(tr("Akun", "Account"))
+            // Nocturne account: playlists and liked songs synced with the phone.
+            NocturneAccountCard(Modifier.padding(horizontal = 16.dp))
+
             Section(tr("Impor", "Import"))
             val imported = local.playlists.count { it.source == "Spotify" }
             Row(

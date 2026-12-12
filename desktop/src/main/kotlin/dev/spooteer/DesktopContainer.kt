@@ -25,6 +25,11 @@ import java.util.concurrent.TimeUnit
 object BuildConfig {
     const val VERSION_NAME = DesktopVersion.NAME
     const val UPDATE_REPO = "rifqidyas/Nocturne"
+    const val FIREBASE_API_KEY = DesktopVersion.APIKEY
+    const val FIREBASE_DATABASE_URL = DesktopVersion.DATABASEURL
+    const val FIREBASE_GOOGLE_WEB_CLIENT_ID = DesktopVersion.GOOGLEWEBCLIENTID
+    const val FIREBASE_GOOGLE_DESKTOP_CLIENT_ID = DesktopVersion.GOOGLEDESKTOPCLIENTID
+    const val FIREBASE_GOOGLE_DESKTOP_CLIENT_SECRET = DesktopVersion.GOOGLEDESKTOPCLIENTSECRET
 }
 
 /** The one container of the running app (Android: the Application object). */
@@ -57,6 +62,17 @@ class AppContainer(private val context: Context) {
     }
     val secure by lazy { SecureStore(context) }
 
+    /** One instance: on Windows each one keeps its own copy of the file. */
+    val plain by lazy { dev.spooteer.data.local.PlainStore(context) }
+
+    /** Nocturne account (Firebase): playlists and liked songs synced with the phone. */
+    val account by lazy { dev.spooteer.data.account.NocturneAccount(http, secure, plain) }
+    val sync by lazy {
+        dev.spooteer.data.account.LibrarySync(
+            context.filesDir, store, account, dev.spooteer.data.account.AccountDatabase(http, account), plain,
+        )
+    }
+
     /** "Hubungkan HP": the phone sees and controls this laptop, and hands music over (QR pairing). */
     val link by lazy {
         val name = System.getenv("COMPUTERNAME")?.takeIf { it.isNotBlank() } ?: "Windows"
@@ -71,7 +87,7 @@ class AppContainer(private val context: Context) {
         YouTubeMusicMetadataProvider()
     }
 
-    val ytmAccount by lazy { dev.spooteer.data.ytmusic.YtmAccount(http, secure, PlainStore(context)) }
+    val ytmAccount by lazy { dev.spooteer.data.ytmusic.YtmAccount(http, secure, plain) }
 
     val youtubeMusic: dev.spooteer.data.ytmusic.YtMusicProvider by lazy {
         val locale = Locale.getDefault()

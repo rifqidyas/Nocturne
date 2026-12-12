@@ -60,6 +60,17 @@ class AppContainer(private val context: Context) {
     }
     val secure by lazy { SecureStore(context) }
 
+    /** One instance: on Windows each one keeps its own copy of the file. */
+    val plain by lazy { dev.spooteer.data.local.PlainStore(context) }
+
+    /** Nocturne account (Firebase): playlists and liked songs synced with Windows. */
+    val account by lazy { dev.spooteer.data.account.NocturneAccount(http, secure, plain) }
+    val sync by lazy {
+        dev.spooteer.data.account.LibrarySync(
+            context.filesDir, store, account, dev.spooteer.data.account.AccountDatabase(http, account), plain,
+        )
+    }
+
     /** Older NewPipe-based catalog: fallback when InnerTube fails, and for old saved refs. */
     val legacyYouTubeMusic: YouTubeMusicMetadataProvider by lazy {
         initNewPipe()
@@ -67,7 +78,7 @@ class AppContainer(private val context: Context) {
     }
 
     /** Echo-style YouTube Music account (cookie login, encrypted, optional). */
-    val ytmAccount by lazy { dev.spooteer.data.ytmusic.YtmAccount(http, secure, dev.spooteer.data.local.PlainStore(context)) }
+    val ytmAccount by lazy { dev.spooteer.data.ytmusic.YtmAccount(http, secure, plain) }
 
     /** Catalog via YouTube Music's InnerTube API (the way Echo Music does it). */
     val youtubeMusic: dev.spooteer.data.ytmusic.YtMusicProvider by lazy {

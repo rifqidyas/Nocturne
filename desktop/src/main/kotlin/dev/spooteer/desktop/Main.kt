@@ -76,6 +76,8 @@ fun main() {
             container.audio
         }
         runCatching { container.downloads.recheckSpotifyDownloads() }
+        // Nocturne account: playlists and liked songs stay in sync with the phone while open.
+        runCatching { container.sync.start(); container.sync.setForeground(true) }
     }, "Nocturne-warmup").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1 }.start()
 
     val icon = Thread.currentThread().contextClassLoader.getResourceAsStream("nocturne.png")?.use { BitmapPainter(loadImageBitmap(it)) }

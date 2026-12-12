@@ -29,6 +29,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         player = PlayerController(this).also { it.connect() }
         container.link.attach(player)
+        // Nocturne account: keeps playlists and liked songs in sync with Windows.
+        container.sync.start()
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -50,10 +52,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         container.link.setForeground(true)
+        container.sync.setForeground(true)
     }
 
     override fun onStop() {
         container.link.setForeground(false)
+        container.sync.setForeground(false)
         super.onStop()
     }
 

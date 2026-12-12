@@ -18,3 +18,7 @@
 # keep names so the resource paths still match.
 -keep class com.atilika.kuromoji.** { *; }
 -dontwarn com.atilika.kuromoji.**
+
+# Credential Manager ("Lanjutkan dengan Google"): the Play Services provider is found by reflection.
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }

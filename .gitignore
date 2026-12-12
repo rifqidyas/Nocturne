@@ -26,3 +26,6 @@ signing/
 
 # Recorded API responses used by some unit tests (large, may contain account data)
 test-fixtures/
+
+# Nocturne account (Firebase project settings, see docs/firebase-setup.md)
+firebase.properties

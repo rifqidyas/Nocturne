@@ -139,6 +139,19 @@ class LocalStore(context: Context) {
         persist()
     }
 
+    /**
+     * Changes the state only if [block] returns a new one (null = leave it); [block] may run
+     * again if the state changed meanwhile. Returns whether it was applied.
+     */
+    fun tryUpdate(block: (LocalState) -> LocalState?): Boolean {
+        while (true) {
+            val cur = _state.value
+            val next = block(cur) ?: return false
+            if (next === cur) return true
+            if (_state.compareAndSet(cur, next)) { persist(); return true }
+        }
+    }
+
     /** Remember how a list is ordered; [value] null goes back to the list's own order. */
     fun setTrackSort(listId: String, value: String?) = update { s ->
         s.copy(trackSorts = if (value == null) s.trackSorts - listId else s.trackSorts + (listId to value))

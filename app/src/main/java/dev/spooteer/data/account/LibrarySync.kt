@@ -1,0 +1,380 @@
+package dev.spooteer.data.account
+
+import dev.spooteer.data.local.LocalStore
+import dev.spooteer.data.local.PlainStore
+import dev.spooteer.data.local.replaceFile
+import dev.spooteer.i18n.tr
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+
+sealed interface SyncStatus {
+    data object Off : SyncStatus
+    data object Syncing : SyncStatus
+    data class Synced(val at: Long) : SyncStatus
+    /** No connection: changes are kept and sent later. */
+    data object Offline : SyncStatus
+    data class Failed(val message: String) : SyncStatus
+}
+
+/** This device's synced copy, kept between app starts. */
+@Serializable
+private data class SyncFile(
+    val uid: String? = null,
+    val lib: SyncLibrary = SyncLibrary(),
+    /** Per database child: newest server upload time already fetched. */
+    val since: Map<String, Long> = emptyMap(),
+    /** Paths changed here that the account doesn't have yet. */
+    val dirty: Set<String> = emptySet(),
+    val lastSyncAt: Long = 0,
+)
+
+/**
+ * Keeps your playlists and liked songs the same on every device signed in to your Nocturne
+ * account. Changes are recorded (with their time) as you make them, also offline, and sent
+ * when there's a connection; changes from other devices arrive within seconds while the app
+ * is open (a tiny "stamp" node is watched, then only what changed is fetched).
+ */
+@OptIn(FlowPreview::class)
+class LibrarySync(
+    filesDir: File,
+    private val store: LocalStore,
+    private val account: NocturneAccount,
+    private val db: AccountDatabase,
+    plain: PlainStore,
+) {
+    private val file = File(filesDir, "account_sync.json")
+    private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = false }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val mutex = Mutex()
+    private var data = load()
+
+    private val deviceId: String = plain.get(K_DEVICE) ?: UUID.randomUUID().toString().also { plain.put(K_DEVICE, it) }
+
+    private val _status = MutableStateFlow<SyncStatus>(SyncStatus.Off)
+    val status: StateFlow<SyncStatus> = _status.asStateFlow()
+
+    private val kick = Channel<Unit>(Channel.CONFLATED)
+    @Volatile private var foreground = false
+    private var started = false
+    private var session: Job? = null
+    private var listener: Job? = null
+    private var activeUid: String? = null
+
+    /** Starts following the account (call once; it runs for the app's lifetime). */
+    fun start() {
+        if (started) return
+        started = true
+        scope.launch {
+            account.state.collect { st ->
+                val uid = (st as? AccountState.SignedIn)?.uid
+                if (uid == activeUid) return@collect
+                session?.cancel(); listener?.cancel()
+                activeUid = uid
+                if (uid == null) { _status.value = SyncStatus.Off; return@collect }
+                activate(uid)
+            }
+        }
+    }
+
+    /** Phone: watch for changes only while Nocturne is on screen (Windows: always). */
+    fun setForeground(on: Boolean) {
+        if (foreground == on) return
+        foreground = on
+        scope.launch {
+            val uid = activeUid ?: return@launch
+            listener?.cancel()
+            listener = if (on) scope.launch { listen(uid) } else null
+            if (on) kick.trySend(Unit) // back on screen: fetch what changed meanwhile
+        }
+    }
+
+    /** "Sinkronkan sekarang". */
+    fun syncNow() { kick.trySend(Unit) }
+
+    /** Deletes everything synced to the account (before deleting the account itself). */
+    suspend fun deleteRemote() {
+        val uid = account.signedIn?.uid ?: return
+        // Stop first: nothing may be sent back while the data is being deleted.
+        session?.cancel(); listener?.cancel(); activeUid = null
+        try {
+            db.deleteAll(uid)
+        } catch (e: Exception) {
+            activate(uid)
+            throw e
+        }
+        mutex.withLock { data = SyncFile(); save() }
+        _status.value = SyncStatus.Off
+    }
+
+    private fun activate(uid: String) {
+        activeUid = uid
+        session = scope.launch { run(uid) }
+        if (foreground) listener = scope.launch { listen(uid) }
+    }
+
+    // ---- Session -------------------------------------------------------------------------
+
+    private suspend fun run(uid: String) = coroutineScope {
+        mutex.withLock {
+            if (data.uid != uid) { data = SyncFile(uid = uid); save() }
+        }
+        // Record changes made here as they happen (also offline), then send them.
+        launch {
+            store.state
+                .map { it.playlists to it.liked }
+                .distinctUntilChanged { a, b -> a.first === b.first && a.second === b.second }
+                .debounce(700)
+                .collect {
+                    val changed = mutex.withLock {
+                        if (activeUid != uid) return@withLock false
+                        // The state now, not the one that triggered this: a merge may have
+                        // shown other devices' changes meanwhile (those aren't changes made here).
+                        val now = store.state.value
+                        val r = SyncRecorder.record(data.lib, now.playlists, now.liked, System.currentTimeMillis())
+                        if (r.changed.isEmpty()) false
+                        else { data = data.copy(lib = r.library, dirty = data.dirty + r.changed); saveSoon(); true }
+                    }
+                    if (changed) kick.trySend(Unit)
+                }
+        }
+
+        kick.trySend(Unit)
+        var failures = 0
+        while (true) {
+            // Wait for a change (here or elsewhere); a full check every few minutes as a safety net.
+            withTimeoutOrNull(if (foreground) 5 * 60_000L else 30 * 60_000L) { kick.receive() }
+            delay(300) // a burst of changes becomes one upload
+            _status.value = SyncStatus.Syncing
+            try {
+                syncOnce(uid)
+                failures = 0
+                _status.value = SyncStatus.Synced(data.lastSyncAt)
+            } catch (e: AccountException) {
+                // Signing out ends this session (and this loop) through account.state.
+                if (account.isSessionGone(e)) { account.signOut(); awaitCancellation() }
+                failures++
+                _status.value = if (e.code == "NETWORK") SyncStatus.Offline else SyncStatus.Failed(e.message.orEmpty())
+            } catch (e: DatabaseException) {
+                failures++
+                _status.value = SyncStatus.Failed(dbMessage(e))
+            } catch (e: IOException) {
+                failures++
+                _status.value = SyncStatus.Offline
+            }
+            if (failures > 0) {
+                delay(backoff(failures))
+                kick.trySend(Unit)
+            }
+        }
+    }
+
+    private suspend fun listen(uid: String) {
+        var failures = 0
+        while (true) {
+            try {
+                db.listen(uid) { event ->
+                    // {"path": "/", "data": {"at": …, "by": device}}. Our own upload comes back
+                    // too: nothing new to fetch then.
+                    val by = runCatching {
+                        val e = event.jsonObject
+                        if ((e["path"] as? JsonPrimitive)?.content != "/") null
+                        else (e["data"]?.jsonObject?.get("by") as? JsonPrimitive)?.content
+                    }.getOrNull()
+                    if (by != deviceId) kick.trySend(Unit)
+                }
+                failures = 0
+            } catch (e: AccountException) {
+                if (account.isSessionGone(e)) return
+                failures++
+            } catch (e: IOException) {
+                failures++
+            }
+            delay(if (failures == 0) 1_000 else backoff(failures))
+        }
+    }
+
+    private fun backoff(failures: Int): Long = when (failures) {
+        1 -> 5_000L; 2 -> 15_000L; 3 -> 30_000L; 4 -> 60_000L; else -> 5 * 60_000L
+    }
+
+    private fun dbMessage(e: DatabaseException) = when (e.status) {
+        401, 403 -> tr("Database menolak akses. Periksa aturan (rules) Firebase.", "The database refused access. Check the Firebase rules.")
+        404 -> tr("Database tidak ditemukan. Periksa alamat database.", "Database not found. Check the database URL.")
+        else -> tr("Sinkronisasi gagal: ${e.message}", "Sync failed: ${e.message}")
+    }
+
+    // ---- One round: fetch, merge, show, send -------------------------------------------------
+
+    private suspend fun syncOnce(uid: String) {
+        // 0. Everything gone from the account although this device synced before: the account
+        //    was probably deleted on another device. Don't upload into it again then.
+        if (data.lastSyncAt > 0 && db.get(uid, "stamp") is kotlinx.serialization.json.JsonNull) {
+            try {
+                account.idToken(forceRefresh = true)
+            } catch (e: AccountException) {
+                if (account.isSessionGone(e)) { account.signOut(); return }
+                throw e
+            }
+        }
+        // 1. What other devices sent since last time.
+        val pulled = HashMap<String, JsonObject>()
+        for (child in listOf(SyncKeys.PLAYLISTS, SyncKeys.LIKED)) {
+            pulled[child] = db.changedSince(uid, child, data.since[child] ?: 0) ?: JsonObject(emptyMap())
+        }
+        val meta = db.get(uid, SyncKeys.META) as? JsonObject
+
+        val remotePlaylists = pulled[SyncKeys.PLAYLISTS]!!.mapNotNull { (key, node) ->
+            runCatching { json.decodeFromJsonElement<SyncPlaylist>(node) }.getOrNull()?.let { key to it }
+        }.toMap()
+        val remoteLikes = pulled[SyncKeys.LIKED]!!.mapNotNull { (key, node) ->
+            runCatching { json.decodeFromJsonElement<SyncLike>(node) }.getOrNull()?.let { key to it }
+        }.toMap()
+        val remoteMeta = meta?.let { runCatching { json.decodeFromJsonElement<SyncMeta>(it) }.getOrNull() }
+
+        mutex.withLock {
+            if (activeUid != uid) return
+            // 2. Merge and show. Changes made here are recorded against what this device showed
+            //    before the merge (a playlist that only exists in the account isn't "deleted here").
+            showLocally { lib ->
+                val playlists = HashMap(lib.playlists)
+                for ((key, remote) in remotePlaylists) playlists[key] = playlists[key]?.let { SyncMerge.playlist(it, remote) } ?: remote
+                val liked = HashMap(lib.liked)
+                for ((key, remote) in remoteLikes) liked[key] = liked[key]?.let { SyncMerge.like(it, remote) } ?: remote
+                SyncLibrary(playlists, liked, remoteMeta?.let { SyncMerge.meta(lib.meta, it) } ?: lib.meta)
+            }
+            // What the account already has needn't be sent; what differs must be.
+            val dirty = data.dirty.toMutableSet()
+            for ((key, remote) in remotePlaylists) {
+                val path = SyncKeys.playlist(key)
+                if (SyncMerge.samePlaylist(data.lib.playlists.getValue(key), remote)) dirty -= path else dirty += path
+            }
+            for ((key, remote) in remoteLikes) {
+                val path = SyncKeys.like(key)
+                if (SyncMerge.sameLike(data.lib.liked.getValue(key), remote)) dirty -= path else dirty += path
+            }
+            if (remoteMeta != null) { if (SyncMerge.sameMeta(data.lib.meta, remoteMeta)) dirty -= SyncKeys.META else dirty += SyncKeys.META }
+            val since = data.since.toMutableMap()
+            remotePlaylists.values.maxOfOrNull { it.u }?.let { since[SyncKeys.PLAYLISTS] = maxOf(since[SyncKeys.PLAYLISTS] ?: 0, it) }
+            remoteLikes.values.maxOfOrNull { it.u }?.let { since[SyncKeys.LIKED] = maxOf(since[SyncKeys.LIKED] ?: 0, it) }
+            data = data.copy(dirty = dirty, since = since)
+            save()
+        }
+
+        // 3. Send what the account doesn't have yet, a few hundred nodes per request.
+        val toSend = mutex.withLock { data.dirty.associateWith { path -> nodeOf(path) } }
+        val stamp = buildJsonObject {
+            put("at", buildJsonObject { put(".sv", "timestamp") })
+            put("by", deviceId)
+        }
+        toSend.entries.chunked(200).forEach { batch ->
+            val body = buildJsonObject {
+                for ((path, node) in batch) put(path, node ?: kotlinx.serialization.json.JsonNull)
+                put("stamp", stamp)
+            }
+            db.update(uid, body)
+            mutex.withLock {
+                // Sent: unless it changed again meanwhile (then it goes in the next round).
+                val sent = batch.filter { (path, node) -> nodeOf(path) == node }.map { it.key }.toSet()
+                data = data.copy(dirty = data.dirty - sent)
+            }
+        }
+        mutex.withLock {
+            data = data.copy(lastSyncAt = System.currentTimeMillis())
+            save()
+        }
+    }
+
+    /** The node at a database path, ready to upload (upload time set by the server). */
+    private fun nodeOf(path: String): JsonObject? {
+        val lib = data.lib
+        val element = when {
+            path == SyncKeys.META -> json.encodeToJsonElement(lib.meta)
+            path.startsWith(SyncKeys.PLAYLISTS + "/") -> lib.playlists[path.substringAfter('/')]?.let { json.encodeToJsonElement(it) }
+            path.startsWith(SyncKeys.LIKED + "/") -> lib.liked[path.substringAfter('/')]?.let { json.encodeToJsonElement(it) }
+            else -> null
+        } as? JsonObject ?: return null
+        return JsonObject(element + ("u" to buildJsonObject { put(".sv", "timestamp") }))
+    }
+
+    /**
+     * Records what you changed here (against what this device showed), applies [merge] (what
+     * came from the account) and shows the result, in one step: nothing you do meanwhile is
+     * overwritten (if the state changes in between, it starts over).
+     */
+    private fun showLocally(merge: (SyncLibrary) -> SyncLibrary) {
+        while (true) {
+            val s = store.state.value
+            val rec = SyncRecorder.record(data.lib, s.playlists, s.liked, System.currentTimeMillis())
+            val merged = merge(rec.library)
+            val old = s.playlists.associateBy { it.id }
+            val playlists = SyncProjection.playlists(merged).map { p -> old[p.id]?.takeIf { it == p } ?: p }
+            val liked = SyncProjection.liked(merged).let { if (it == s.liked) s.liked else it }
+            val same = playlists == s.playlists
+            val ok = store.tryUpdate { cur ->
+                when {
+                    cur.playlists !== s.playlists || cur.liked !== s.liked -> null
+                    same && liked === s.liked -> cur
+                    else -> cur.copy(playlists = if (same) cur.playlists else playlists, liked = liked)
+                }
+            }
+            if (ok) {
+                data = data.copy(lib = merged, dirty = data.dirty + rec.changed)
+                return
+            }
+        }
+    }
+
+    // ---- Storage -----------------------------------------------------------------------------
+
+    private fun load(): SyncFile = runCatching {
+        if (file.exists()) json.decodeFromString(SyncFile.serializer(), file.readText()) else SyncFile()
+    }.getOrElse { SyncFile() }
+
+    private var saveJob: Job? = null
+
+    private fun saveSoon() {
+        if (saveJob?.isActive == true) return
+        saveJob = scope.launch { delay(1_000); mutex.withLock { save() } }
+    }
+
+    private fun save() {
+        runCatching {
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(json.encodeToString(SyncFile.serializer(), data))
+            replaceFile(tmp, file)
+        }
+    }
+
+    companion object {
+        private const val K_DEVICE = "nocturne_device_id"
+    }
+}

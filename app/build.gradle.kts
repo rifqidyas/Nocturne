@@ -16,6 +16,15 @@ val keystoreProps = Properties().apply {
 }
 val hasReleaseKey = keystoreProps.getProperty("storeFile")?.let { file(it).exists() } == true
 
+// Nocturne account (Firebase): `firebase.properties` at the project root (not committed), see
+// docs/firebase-setup.md. Without it the app works as before, just without accounts.
+val firebaseProps = Properties().apply {
+    val f = rootProject.file("firebase.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun firebase(name: String): String =
+    "\"" + firebaseProps.getProperty(name, "").trim().replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
 android {
     namespace = "dev.spooteer"
     compileSdk = 36
@@ -24,10 +33,15 @@ android {
         applicationId = "dev.nocturne.music"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "1.5.3"
+        versionCode = 11
+        versionName = "1.6.0"
         // GitHub repo whose Releases the in-app updater checks ("owner/name").
         buildConfigField("String", "UPDATE_REPO", "\"rifqidyas/Nocturne\"")
+        buildConfigField("String", "FIREBASE_API_KEY", firebase("apiKey"))
+        buildConfigField("String", "FIREBASE_DATABASE_URL", firebase("databaseUrl"))
+        buildConfigField("String", "FIREBASE_GOOGLE_WEB_CLIENT_ID", firebase("googleWebClientId"))
+        buildConfigField("String", "FIREBASE_GOOGLE_DESKTOP_CLIENT_ID", firebase("googleDesktopClientId"))
+        buildConfigField("String", "FIREBASE_GOOGLE_DESKTOP_CLIENT_SECRET", firebase("googleDesktopClientSecret"))
     }
 
     signingConfigs {
@@ -99,6 +113,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     implementation("androidx.navigation:navigation-compose:2.9.8")
     implementation("androidx.browser:browser:1.10.0") // Custom Tabs for Spotify login
+    // "Masuk dengan Google" for the Nocturne account (Google's own account sheet).
+    implementation("androidx.credentials:credentials:1.6.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1") // 1.2.x needs Kotlin 2.4
 
     // Playback, background media session, offline downloads
     val media3 = "1.8.0"

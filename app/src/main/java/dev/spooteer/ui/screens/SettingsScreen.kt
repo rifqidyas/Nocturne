@@ -94,6 +94,8 @@ fun SettingsScreen(nav: NavHostController) {
         }
 
         Section(tr("Akun & impor", "Account & import"))
+        // Nocturne account: playlists and liked songs synced with Windows.
+        NocturneAccountCard(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
         // Two cards side by side: YouTube Music sign-in, and Spotify import by link.
         Row(
             Modifier.fillMaxWidth().height(IntrinsicSize.Max).padding(horizontal = 16.dp),
