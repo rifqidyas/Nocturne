@@ -93,7 +93,8 @@ fun CardRow(title: String, items: List<CollectionRef>, onOpen: (CollectionRef) -
         SectionHead(title)
         Spacer(Modifier.height(8.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = 0.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(items, key = { it.id }) { ref -> RefCard(ref, { onOpen(ref) }, Modifier.width(cardWidth)) }
+            // Each card once (a feed can list the same page twice; the same key twice crashes the list).
+            items(items.distinctBy { it.id }, key = { it.id }) { ref -> RefCard(ref, { onOpen(ref) }, Modifier.width(cardWidth)) }
         }
     }
 }

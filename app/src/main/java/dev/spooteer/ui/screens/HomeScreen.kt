@@ -206,12 +206,12 @@ fun HomeScreen(player: PlayerController, nav: NavHostController) {
         (accountPlaylists.value as? Load.Ok)?.data?.takeIf { it.isNotEmpty() }?.let { lists ->
             item(key = "account") { Carousel(tr("Playlist YouTube Music kamu", "Your YouTube Music playlists"), lists) { nav.openCollection(it) } }
         }
-        if (personal != null) items(personal.sections.filter { it !== hero }, key = { "fy-${it.title}" }) { s -> HomeSectionView(s, player, nav) }
+        if (personal != null) items(personal.sections.filter { it !== hero }.distinctBy { it.title }, key = { "fy-${it.title}" }) { s -> HomeSectionView(s, player, nav) }
         else if (forYouLoading) item(key = "loading") { LoadingBox() }
         else when (val h = home.value) {
             Load.Loading -> item(key = "loading") { LoadingBox() }
             is Load.Err -> item(key = "error") { ErrorBox(h.message, retry) }
-            is Load.Ok -> items(h.data.sections.filter { it !== hero }, key = { it.title }) { s -> HomeSectionView(s, player, nav) }
+            is Load.Ok -> items(h.data.sections.filter { it !== hero }.distinctBy { it.title }, key = { it.title }) { s -> HomeSectionView(s, player, nav) }
         }
     }
     }

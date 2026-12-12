@@ -225,7 +225,7 @@ fun Carousel(title: String, items: List<CollectionRef>, onOpen: (CollectionRef) 
         SectionTitle(title)
         Spacer(Modifier.height(14.dp))
         LazyRow(contentPadding = PaddingValues(horizontal = Dim.ScreenPad), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(items, key = { it.id }) { CollectionCard(it, onClick = { onOpen(it) }) }
+            items(items.distinctBy { it.id }, key = { it.id }) { CollectionCard(it, onClick = { onOpen(it) }) }
         }
     }
 }

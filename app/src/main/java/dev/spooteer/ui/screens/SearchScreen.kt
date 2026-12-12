@@ -357,7 +357,7 @@ fun SearchScreen(player: PlayerController, nav: NavHostController) {
                         item(key = title) {
                             SectionTitle(title, Modifier.padding(top = Dim.SectionGap, bottom = 14.dp))
                             LazyRow(contentPadding = PaddingValues(horizontal = Dim.ScreenPad), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                items(refs, key = { it.id }) { CollectionCard(it, onClick = { onOpen(it) }, size = 132.dp) }
+                                items(refs.distinctBy { it.id }, key = { it.id }) { CollectionCard(it, onClick = { onOpen(it) }, size = 132.dp) }
                             }
                         }
                     }
@@ -395,9 +395,9 @@ fun SearchScreen(player: PlayerController, nav: NavHostController) {
                 TrackRow(t, ui.track?.id == t.id, dl[t.id], onClick = { player.play(data.videos, data.videos.indexOf(t), asVideo = true) },
                     actions = trackActions(context, player, t, dl[t.id], onOpen = onOpen))
             }
-            Filter.ALBUMS -> items(data.albums, key = { it.id }, contentType = { "ref" }) { CollectionRow(it) { onOpen(it) } }
-            Filter.PLAYLISTS -> items(data.playlists, key = { it.id }, contentType = { "ref" }) { CollectionRow(it) { onOpen(it) } }
-            Filter.ARTISTS -> items(data.artists, key = { it.id }, contentType = { "ref" }) { CollectionRow(it) { onOpen(it) } }
+            Filter.ALBUMS -> items(data.albums.distinctBy { it.id }, key = { it.id }, contentType = { "ref" }) { CollectionRow(it) { onOpen(it) } }
+            Filter.PLAYLISTS -> items(data.playlists.distinctBy { it.id }, key = { it.id }, contentType = { "ref" }) { CollectionRow(it) { onOpen(it) } }
+            Filter.ARTISTS -> items(data.artists.distinctBy { it.id }, key = { it.id }, contentType = { "ref" }) { CollectionRow(it) { onOpen(it) } }
             Filter.ALL -> Unit
         }
         if (p.finished && data.isEmpty) item(key = "empty") { ErrorBox(tr("Tidak ada hasil untuk \"$submitted\"", "No results for \"$submitted\"")) }

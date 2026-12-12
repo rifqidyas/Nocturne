@@ -135,7 +135,7 @@ fun HomePage(player: PlayerController, nav: NavHostController) {
                     subtitle = tr("Dari kebiasaan dengarmu", "From what you listen to"))
                 Spacer(Modifier.height(14.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    items(hero.items.take(10), key = { it.id }) { ref -> TallCard(ref, { open(ref) }) }
+                    items(hero.items.distinctBy { it.id }.take(10), key = { it.id }) { ref -> TallCard(ref, { open(ref) }) }
                 }
             }
         }
@@ -191,7 +191,7 @@ fun HomePage(player: PlayerController, nav: NavHostController) {
         }
 
         // The rest of the feed (YouTube Music shelves / recommendations).
-        val rest = sections.filter { it !== hero }
+        val rest = sections.filter { it !== hero }.distinctBy { it.title }
         if (rest.isEmpty()) {
             when (val h = home.value) {
                 Load.Loading -> item(key = "loading") { LoadingBox() }

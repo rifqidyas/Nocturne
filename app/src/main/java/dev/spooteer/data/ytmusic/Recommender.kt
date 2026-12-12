@@ -89,9 +89,10 @@ class Recommender(
                 if (fresh.size >= 4) add(HomeSection(tr("Karena kamu suka ${a.name}", "Because you like ${a.name}"), emptyList(), tracks = fresh))
             }
 
+            // Two names you play can lead to the same artist page: show it once.
             val artistRefs = topArtists.zip(pageResults).mapNotNull { (a, d) ->
                 d?.ref?.copy(title = a.name, subtitle = tr("Artis", "Artist"))
-            }
+            }.distinctBy { it.id }
             if (artistRefs.size >= 2) add(HomeSection(tr("Artis favoritmu", "Your favourite artists"), artistRefs))
 
             // Artists like the ones you play, that you don't listen to yet.
