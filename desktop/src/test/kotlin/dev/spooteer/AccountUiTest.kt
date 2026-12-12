@@ -1,0 +1,145 @@
+package dev.spooteer
+
+import android.content.Context
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.runComposeUiTest
+import dev.spooteer.data.account.AccountDatabase
+import dev.spooteer.data.account.AccountState
+import dev.spooteer.data.account.LibrarySync
+import dev.spooteer.data.account.NocturneAccount
+import dev.spooteer.data.local.LocalStore
+import dev.spooteer.data.local.PlainStore
+import dev.spooteer.data.local.SecureStore
+import dev.spooteer.data.model.LocalPlaylist
+import dev.spooteer.data.model.Track
+import dev.spooteer.i18n.Lang
+import dev.spooteer.ui.screens.NocturneAccountCard
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+/** Settings > "Akun Nocturne", clicked and typed through like a person would. */
+@OptIn(ExperimentalTestApi::class)
+class AccountUiTest {
+    private lateinit var fake: FakeFirebase
+    private lateinit var dir: File
+    private val http = OkHttpClient()
+
+    @Before fun setUp() {
+        fake = FakeFirebase().also { it.start() }
+        dir = Files.createTempDirectory("nocturne-ui").toFile()
+        Lang.apply("ID")
+    }
+
+    @After fun tearDown() {
+        fake.stop()
+        dir.deleteRecursively()
+    }
+
+    private class Setup(val ctx: Context, val store: LocalStore, val account: NocturneAccount, val sync: LibrarySync)
+
+    private fun setup(configured: Boolean = true): Setup {
+        val ctx = Context(File(dir, "files").apply { mkdirs() }, File(dir, "cache").apply { mkdirs() })
+        val store = LocalStore(ctx)
+        val plain = PlainStore(ctx)
+        val account = NocturneAccount(
+            http, SecureStore(ctx), plain, apiKey = "k", configured = configured,
+            identityUrl = "${fake.base}/identity", tokenUrl = "${fake.base}/token",
+        )
+        val sync = LibrarySync(ctx.filesDir, store, account, AccountDatabase(http, account, "${fake.base}/db"), plain, listOf(200L))
+        sync.start(); sync.setForeground(true)
+        return Setup(ctx, store, account, sync)
+    }
+
+    private fun ComposeUiTest.show(s: Setup) = setContent {
+        // The app's window provides a lifecycle; a test scene doesn't.
+        val owner = object : androidx.lifecycle.LifecycleOwner {
+            val registry = androidx.lifecycle.LifecycleRegistry.createUnsafe(this).apply { currentState = androidx.lifecycle.Lifecycle.State.RESUMED }
+            override val lifecycle: androidx.lifecycle.Lifecycle get() = registry
+        }
+        CompositionLocalProvider(LocalContext provides s.ctx, androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
+            MaterialTheme { NocturneAccountCard(account = s.account, sync = s.sync) }
+        }
+    }
+
+    private fun ComposeUiTest.waitForText(text: String, substring: Boolean = false) =
+        waitUntil(timeoutMillis = 15_000) { onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun ComposeUiTest.type(email: String, password: String) {
+        onAllNodes(hasSetTextAction())[0].performTextInput(email)
+        onAllNodes(hasSetTextAction())[1].performTextInput(password)
+    }
+
+    @Test fun signUpSyncSignOutAndWrongPassword() = runComposeUiTest {
+        val s = setup()
+        s.store.update { it.copy(playlists = listOf(LocalPlaylist("p1", "Santai", LocalStore.SOURCE_WAVE, listOf(Track("yt:A", "A", listOf("X")))))) }
+        show(s)
+        onNodeWithText("Akun Nocturne").assertExists()
+
+        // Sign up.
+        onNodeWithText("Masuk").performClick()
+        onNodeWithText("Masuk ke Nocturne").assertExists()
+        onNodeWithText("Belum punya akun? Daftar").performClick()
+        onNodeWithText("Buat akun Nocturne").assertExists()
+        type("ui@example.com", "rahasia1")
+        onNodeWithText("Daftar").performClick()
+        waitForText("ui@example.com")
+        waitForText("Tersinkron", substring = true)
+        assert(fake.dump().contains("Santai")) { "the playlist was uploaded" }
+
+        // Sign out (confirm in the dialog).
+        onNodeWithText("Keluar").performClick()
+        onNodeWithText("Keluar dari akun?").assertExists()
+        onAllNodesWithText("Keluar").onLast().performClick()
+        waitForText("Masuk")
+        assertEquals(AccountState.SignedOut, s.account.state.value)
+        assertEquals(listOf("Santai"), s.store.state.value.playlists.map { it.name }) // still on this device
+
+        // Wrong password: a clear message, the dialog stays open, nothing crashes.
+        onNodeWithText("Masuk").performClick()
+        type("ui@example.com", "salah123")
+        onAllNodes(hasText("Masuk") and androidx.compose.ui.test.hasClickAction()).onLast().performClick()
+        waitForText("Email atau password salah")
+        onNodeWithText("Masuk ke Nocturne").assertExists()
+
+        // Right password.
+        onNodeWithText("Tutup").performClick()
+        onNodeWithText("Masuk").performClick()
+        type("ui@example.com", "rahasia1")
+        onAllNodes(hasText("Masuk") and androidx.compose.ui.test.hasClickAction()).onLast().performClick()
+        waitForText("ui@example.com")
+    }
+
+    @Test fun forgotPasswordAndEmptyEmail() = runComposeUiTest {
+        val s = setup()
+        show(s)
+        onNodeWithText("Masuk").performClick()
+        onNodeWithText("Lupa password?").performClick()
+        onNodeWithText("Isi email dulu, lalu tekan Lupa password").assertExists()
+        onAllNodes(hasSetTextAction())[0].performTextInput("lupa@example.com")
+        onNodeWithText("Lupa password?").performClick()
+        waitForText("Link untuk mengganti password sudah dikirim ke lupa@example.com")
+    }
+
+    @Test fun withoutAFirebaseProjectTheCardJustSaysSo() = runComposeUiTest {
+        val s = setup(configured = false)
+        show(s)
+        onNodeWithText("Belum tersedia di versi ini").assertExists()
+        assertEquals(0, onAllNodesWithText("Masuk").fetchSemanticsNodes().size)
+    }
+}

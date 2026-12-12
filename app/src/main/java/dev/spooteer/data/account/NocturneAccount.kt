@@ -7,7 +7,6 @@ import dev.spooteer.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -64,8 +63,9 @@ class NocturneAccount(
     private val json = Json { ignoreUnknownKeys = true }
     private val lock = Mutex()
 
-    private val _state = MutableStateFlow(initialState())
-    val state: StateFlow<AccountState> = _state.asStateFlow()
+    // Read when first needed: the refresh token is decrypted then (not while the app starts).
+    private val _state by lazy { MutableStateFlow(initialState()) }
+    val state: StateFlow<AccountState> get() = _state
 
     @Volatile private var idToken: String? = null
     @Volatile private var idTokenExpires = 0L

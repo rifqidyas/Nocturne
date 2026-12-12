@@ -269,20 +269,37 @@ class LocalStore(context: Context) {
         return added
     }
 
-    fun removeFromPlaylist(playlistId: String, index: Int) = update { s ->
+    /**
+     * Removes the song at [index]. With [trackId], the song that's there must be that one: if the
+     * list changed meanwhile (e.g. synced from another device) that song is removed wherever it
+     * is now, or nothing if it's gone.
+     */
+    fun removeFromPlaylist(playlistId: String, index: Int, trackId: String? = null) = update { s ->
         s.copy(playlists = s.playlists.map { p ->
-            if (p.id != playlistId || index !in p.tracks.indices) p
+            val at = when {
+                p.id != playlistId -> -1
+                trackId == null || p.tracks.getOrNull(index)?.id == trackId -> index
+                else -> p.tracks.indexOfFirst { it.id == trackId }
+            }
+            if (at !in p.tracks.indices) p
             else p.copy(
-                tracks = p.tracks.filterIndexed { i, _ -> i != index },
-                added = p.added - p.tracks[index].id,
-                addOrder = p.addOrder?.minus(p.tracks[index].id),
+                tracks = p.tracks.filterIndexed { i, _ -> i != at },
+                added = p.added - p.tracks[at].id,
+                addOrder = p.addOrder?.minus(p.tracks[at].id),
             )
         })
     }
 
-    /** Your own order for a stored playlist: [newOrder] lists the old places (drag and drop). */
-    fun movePlaylistTracks(playlistId: String, newOrder: List<Int>) = update { s ->
-        s.copy(playlists = s.playlists.map { p -> if (p.id != playlistId) p else PlaylistOrder.move(p, newOrder) ?: p })
+    /**
+     * Your own order for a stored playlist: [newOrder] lists the old places (drag and drop).
+     * With [ids] (the songs in their new order), nothing moves if the playlist changed meanwhile.
+     */
+    fun movePlaylistTracks(playlistId: String, newOrder: List<Int>, ids: List<String>? = null) = update { s ->
+        s.copy(playlists = s.playlists.map { p ->
+            if (p.id != playlistId) p
+            else if (ids != null && newOrder.map { p.tracks.getOrNull(it)?.id } != ids) p
+            else PlaylistOrder.move(p, newOrder) ?: p
+        })
     }
 
     fun renamePlaylist(playlistId: String, name: String) = update { s ->

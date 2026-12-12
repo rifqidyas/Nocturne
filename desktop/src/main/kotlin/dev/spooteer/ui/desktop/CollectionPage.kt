@@ -344,7 +344,7 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                             showAlbum = !isAlbum, showArt = !isAlbum,
                             unavailable = t.id in local.unavailable,
                             trailing = if (canMove && localPlaylist != null) ({
-                                DragHandle(dragOrder, onDrop = { now -> c.store.movePlaylistTracks(localPlaylist.id, now.map { it.index }) }, tint = Dk.Muted, size = 18.dp)
+                                DragHandle(dragOrder, onDrop = { now -> c.store.movePlaylistTracks(localPlaylist.id, now.map { it.index }, now.map { it.value.id }) }, tint = Dk.Muted, size = 18.dp)
                             }) else null,
                         )
                         }

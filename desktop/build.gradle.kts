@@ -131,6 +131,8 @@ dependencies {
     }
 
     testImplementation("junit:junit:4.13.2")
+    // Settings > "Akun Nocturne" is clicked through in a test (no window needed).
+    testImplementation(compose.desktop.uiTestJUnit4)
 }
 
 tasks.test { testLogging.showStandardStreams = true }

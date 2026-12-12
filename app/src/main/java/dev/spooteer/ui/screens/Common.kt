@@ -185,7 +185,7 @@ fun trackActions(
                 Toast.makeText(context, tr("Dihapus dari Unduhan", "Removed from Downloads"), Toast.LENGTH_SHORT).show()
             })
             is TrackPlace.Playlist -> add(TrackMenuAction(tr("Hapus dari playlist ini", "Remove from this playlist")) {
-                c.store.removeFromPlaylist(place.playlistId, place.index)
+                c.store.removeFromPlaylist(place.playlistId, place.index, track.id)
                 Toast.makeText(context, tr("Dihapus dari playlist", "Removed from playlist"), Toast.LENGTH_SHORT).show()
             })
             is TrackPlace.YtmLiked -> add(TrackMenuAction(tr("Hapus dari Disukai di YouTube Music", "Remove from Liked on YouTube Music")) {

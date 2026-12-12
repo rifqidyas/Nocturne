@@ -29,7 +29,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         player = PlayerController(this).also { it.connect() }
         container.link.attach(player)
-        // Nocturne account: keeps playlists and liked songs in sync with Windows.
+        // Nocturne account: keeps playlists and liked songs in sync with Windows. Its saved
+        // state is read on a background thread, not while the first screen is drawn.
         container.sync.start()
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

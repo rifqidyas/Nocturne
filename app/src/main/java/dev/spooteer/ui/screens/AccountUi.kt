@@ -56,6 +56,8 @@ import dev.spooteer.container
 import dev.spooteer.data.account.AccountException
 import dev.spooteer.data.account.AccountState
 import dev.spooteer.data.account.GoogleSignIn
+import dev.spooteer.data.account.LibrarySync
+import dev.spooteer.data.account.NocturneAccount
 import dev.spooteer.data.account.SyncStatus
 import dev.spooteer.i18n.tr
 import dev.spooteer.ui.theme.Sp
@@ -67,10 +69,13 @@ import kotlinx.coroutines.launch
  * songs the same on every device.
  */
 @Composable
-fun NocturneAccountCard(modifier: Modifier = Modifier) {
-    val c = LocalContext.current.container
-    val state by c.account.state.collectAsStateWithLifecycle()
-    val status by c.sync.status.collectAsStateWithLifecycle()
+fun NocturneAccountCard(
+    modifier: Modifier = Modifier,
+    account: NocturneAccount = LocalContext.current.container.account,
+    sync: LibrarySync = LocalContext.current.container.sync,
+) {
+    val state by account.state.collectAsStateWithLifecycle()
+    val status by sync.status.collectAsStateWithLifecycle()
     var showLogin by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -115,14 +120,14 @@ fun NocturneAccountCard(modifier: Modifier = Modifier) {
             }
         }
         if (user != null) Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = { c.sync.syncNow() }, enabled = status != SyncStatus.Syncing) { Text(tr("Sinkronkan sekarang", "Sync now"), color = Sp.Accent) }
+            TextButton(onClick = { sync.syncNow() }, enabled = status != SyncStatus.Syncing) { Text(tr("Sinkronkan sekarang", "Sync now"), color = Sp.Accent) }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { confirmSignOut = true }) { Text(tr("Keluar", "Sign out"), color = Sp.Text) }
             TextButton(onClick = { confirmDelete = true }) { Text(tr("Hapus akun", "Delete account"), color = MaterialTheme.colorScheme.error) }
         }
     }
 
-    if (showLogin) LoginDialog(onDone = { showLogin = false })
+    if (showLogin) LoginDialog(account, onDone = { showLogin = false })
 
     if (confirmSignOut) {
         val scope = rememberCoroutineScope()
@@ -133,13 +138,13 @@ fun NocturneAccountCard(modifier: Modifier = Modifier) {
                 "Playlist dan lagu disukai tetap tersimpan di perangkat ini, tapi tidak tersinkron lagi sampai Anda masuk kembali.",
                 "Your playlists and liked songs stay on this device, but stop syncing until you sign in again.",
             )) },
-            confirmButton = { TextButton(onClick = { confirmSignOut = false; scope.launch { c.account.signOut() } }) { Text(tr("Keluar", "Sign out")) } },
+            confirmButton = { TextButton(onClick = { confirmSignOut = false; scope.launch { account.signOut() } }) { Text(tr("Keluar", "Sign out")) } },
             dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text(tr("Batal", "Cancel")) } },
             containerColor = Sp.CardHigh,
         )
     }
 
-    if (confirmDelete) DeleteAccountDialog(onDone = { confirmDelete = false })
+    if (confirmDelete) DeleteAccountDialog(account, sync, onDone = { confirmDelete = false })
 }
 
 private fun statusText(status: SyncStatus, now: Long): String = when (status) {
@@ -159,9 +164,8 @@ private fun statusText(status: SyncStatus, now: Long): String = when (status) {
 }
 
 @Composable
-private fun LoginDialog(onDone: () -> Unit) {
+private fun LoginDialog(account: NocturneAccount, onDone: () -> Unit) {
     val context = LocalContext.current
-    val c = context.container
     val scope = rememberCoroutineScope()
     var signUp by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
@@ -220,7 +224,7 @@ private fun LoginDialog(onDone: () -> Unit) {
                     onClick = {
                         if (email.isBlank()) { error = tr("Isi email dulu, lalu tekan Lupa password", "Enter your email first, then tap Forgot password"); return@TextButton }
                         attempt {
-                            c.account.sendPasswordReset(email)
+                            account.sendPasswordReset(email)
                             info = tr("Link untuk mengganti password sudah dikirim ke $email", "A link to reset your password was sent to $email")
                             false
                         }
@@ -233,7 +237,7 @@ private fun LoginDialog(onDone: () -> Unit) {
                 Button(
                     onClick = {
                         attempt {
-                            if (signUp) c.account.signUp(email, password) else c.account.signIn(email, password)
+                            if (signUp) account.signUp(email, password) else account.signIn(email, password)
                             true
                         }
                     },
@@ -250,7 +254,7 @@ private fun LoginDialog(onDone: () -> Unit) {
                         onClick = {
                             attempt {
                                 val token = GoogleSignIn.idToken(context) ?: return@attempt false
-                                c.account.signInWithGoogle(token)
+                                account.signInWithGoogle(token)
                                 true
                             }
                         },
@@ -279,8 +283,7 @@ private fun LoginDialog(onDone: () -> Unit) {
 }
 
 @Composable
-private fun DeleteAccountDialog(onDone: () -> Unit) {
-    val c = LocalContext.current.container
+private fun DeleteAccountDialog(account: NocturneAccount, sync: LibrarySync, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -304,9 +307,9 @@ private fun DeleteAccountDialog(onDone: () -> Unit) {
                     busy = true; error = null
                     scope.launch {
                         try {
-                            c.account.requireRecentSignIn()
-                            c.sync.deleteRemote()
-                            c.account.deleteAccount()
+                            account.requireRecentSignIn()
+                            sync.deleteRemote()
+                            account.deleteAccount()
                             onDone()
                         } catch (e: Exception) {
                             error = e.message ?: tr("Gagal menghapus akun", "Couldn't delete the account")

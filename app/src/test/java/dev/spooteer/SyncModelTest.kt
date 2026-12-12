@@ -208,6 +208,111 @@ class SyncModelTest {
         assertEquals(ab, SyncMerge.library(ab, ab))
     }
 
+    // ---- Random edits on three devices --------------------------------------------------------
+
+    /** Edits like the app makes them (LocalStore), on one device's list. */
+    private inner class Editor(val d: Device, val r: kotlin.random.Random, val pool: List<Track>, val removals: Boolean) {
+        var created = 0
+        val adds = mutableListOf<Pair<String, String>>() // playlist id to song id
+        val likes = mutableListOf<String>()
+
+        fun step(devIndex: Int) {
+            val pls = d.playlists
+            when (r.nextInt(if (removals) 10 else 6)) {
+                0, 1 -> if (pls.isNotEmpty()) { // add a song at the end
+                    val p = pls.random(r); val t = pool.random(r)
+                    if (p.tracks.none { it.id == t.id }) {
+                        d.edit(p.id) { it.copy(tracks = it.tracks + t, added = if (it.source == LocalStore.SOURCE_WAVE) it.added else it.added + t.id, addOrder = it.addOrder?.plus(t.id)) }
+                        adds += p.id to t.id
+                    }
+                }
+                2 -> if (pls.isNotEmpty()) { // rename
+                    val p = pls.random(r); d.edit(p.id) { it.copy(name = "N${r.nextInt(1000)}") }
+                }
+                3 -> if (pls.isNotEmpty()) { // drag a song
+                    val p = pls.random(r)
+                    if (p.tracks.size > 1) d.edit(p.id) { it.copy(tracks = it.tracks.shuffled(r), addOrder = it.addOrder ?: it.tracks.map { t -> t.id }) }
+                }
+                4 -> { // new playlist (newest on top)
+                    val id = "d$devIndex-${created++}"
+                    d.playlists = listOf(wave(id, "Baru $id")) + d.playlists
+                }
+                5 -> { // like
+                    val t = pool.random(r)
+                    if (d.liked.none { it.id == t.id }) { d.liked = listOf(t) + d.liked; likes += t.id }
+                }
+                6, 7 -> if (pls.isNotEmpty()) { // remove a song
+                    val p = pls.random(r)
+                    if (p.tracks.isNotEmpty()) { val t = p.tracks.random(r); d.edit(p.id) { it.copy(tracks = it.tracks - t, added = it.added - t.id, addOrder = it.addOrder?.minus(t.id)) } }
+                }
+                8 -> if (pls.size > 1 && r.nextInt(3) == 0) d.playlists = pls - pls.random(r) // delete a playlist
+                9 -> if (d.liked.isNotEmpty()) d.liked = d.liked - d.liked.random(r) // unlike
+            }
+        }
+    }
+
+    private fun randomRun(seed: Int, removals: Boolean) {
+        val r = kotlin.random.Random(seed)
+        val pool = (1..25).map { song("S$it") }
+        val devices = List(3) { Device() }
+        devices[0].playlists = listOf(
+            wave("w", "Santai", "S1", "S2", "S3"),
+            LocalPlaylist("sp", "Impor", "Spotify", listOf(song("S4"), song("S5")), owner = "x"),
+        )
+        devices[0].liked = listOf(song("S9"))
+        val editors = devices.map { Editor(it, r, pool, removals) }
+        // Each device's clock is off by up to 5 s; time moves on 0..2 s per step.
+        val skew = List(3) { r.nextLong(-5_000, 5_000) }
+        var t = 1_000_000L
+        devices.forEachIndexed { i, d -> d.record(t + skew[i]) }
+        repeat(120) {
+            t += r.nextLong(0, 2_000)
+            val i = r.nextInt(3)
+            when (r.nextInt(4)) {
+                0 -> { // two devices sync
+                    val j = (i + 1 + r.nextInt(2)) % 3
+                    devices[i].record(t + skew[i]); devices[j].record(t + skew[j])
+                    val a = devices[i].lib; val b = devices[j].lib
+                    devices[i].receive(b); devices[j].receive(a)
+                }
+                else -> {
+                    editors[i].step(i)
+                    if (r.nextBoolean()) devices[i].record(t + skew[i]) // otherwise recorded later (debounce)
+                }
+            }
+        }
+        // Everyone online at the end.
+        t += 10_000
+        devices.forEachIndexed { i, d -> d.record(t + skew[i]) }
+        repeat(2) { for (a in devices) for (b in devices) if (a !== b) a.receive(b.lib) }
+
+        val first = devices[0]
+        for (d in devices) {
+            assertEquals("seed $seed: same playlists", first.playlists, d.playlists)
+            assertEquals("seed $seed: same likes", first.liked, d.liked)
+            // Nothing a list could trip over (duplicate keys crashed Home in 1.5.3).
+            assertEquals("seed $seed", d.playlists.size, d.playlists.map { it.id }.toSet().size)
+            d.playlists.forEach { p -> assertEquals("seed $seed ${p.id}", p.tracks.size, p.tracks.map { it.id }.toSet().size) }
+            assertEquals("seed $seed", d.liked.size, d.liked.map { it.id }.toSet().size)
+            // Showing the result records nothing new: no endless back and forth.
+            assertEquals("seed $seed: stable", emptySet<String>(), d.record(t + 60_000))
+        }
+        if (!removals) {
+            for (e in editors) {
+                for ((pl, s) in e.adds) assertTrue("seed $seed: $s in $pl kept", first.playlists.first { it.id == pl }.tracks.any { it.id == s })
+                for (s in e.likes) assertTrue("seed $seed: like $s kept", first.liked.any { it.id == s })
+            }
+        }
+    }
+
+    @Test fun randomEditsOnThreeDevicesAlwaysEndTheSame() {
+        repeat(400) { randomRun(it, removals = true) }
+    }
+
+    @Test fun withoutRemovalsNoAddedSongIsEverLost() {
+        repeat(300) { randomRun(10_000 + it, removals = false) }
+    }
+
     @Test fun keysAreSafeForTheDatabase() {
         assertEquals("yt:abc", SyncKeys.of("yt:abc"))
         assertEquals("a%2Eb%2Fc%23d%24e%5Bf%5D", SyncKeys.of("a.b/c#d\$e[f]"))

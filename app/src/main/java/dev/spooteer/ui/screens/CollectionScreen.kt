@@ -164,7 +164,7 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
     val inOrder = remember(ordered) { ordered.map { it.value } }
     val rowKeys = remember(tracks) { trackKeys(tracks) }
     val onDrop: (List<IndexedValue<Track>>) -> Unit = { now ->
-        if (localPlaylist != null) c.store.movePlaylistTracks(localPlaylist.id, now.map { it.index })
+        if (localPlaylist != null) c.store.movePlaylistTracks(localPlaylist.id, now.map { it.index }, now.map { it.value.id })
         else if (editIds != null) {
             val (moved, at) = PlaylistOrder.movedOne(sorted, now) ?: (null to 0)
             if (moved != null) c.appScope.launch {

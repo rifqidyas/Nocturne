@@ -4,6 +4,8 @@ import dev.spooteer.data.local.LocalStore
 import dev.spooteer.data.local.PlainStore
 import dev.spooteer.data.local.replaceFile
 import dev.spooteer.i18n.tr
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -70,14 +72,21 @@ class LibrarySync(
     private val account: NocturneAccount,
     private val db: AccountDatabase,
     plain: PlainStore,
+    /** Waits after 1, 2, 3… failures in a row (shorter in tests). */
+    private val retryDelays: List<Long> = listOf(5_000L, 15_000L, 30_000L, 60_000L, 5 * 60_000L),
 ) {
     private val file = File(filesDir, "account_sync.json")
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = false }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // Nothing here may close the app: an unexpected error is logged and syncing carries on.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default +
+            CoroutineExceptionHandler { _, e -> System.err.println("Nocturne sync: $e") },
+    )
     private val mutex = Mutex()
-    private var data = load()
+    /** Read from disk when syncing starts (not on the thread that creates this). */
+    private var data = SyncFile()
 
-    private val deviceId: String = plain.get(K_DEVICE) ?: UUID.randomUUID().toString().also { plain.put(K_DEVICE, it) }
+    private val deviceId: String by lazy { plain.get(K_DEVICE) ?: UUID.randomUUID().toString().also { plain.put(K_DEVICE, it) } }
 
     private val _status = MutableStateFlow<SyncStatus>(SyncStatus.Off)
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
@@ -94,6 +103,7 @@ class LibrarySync(
         if (started) return
         started = true
         scope.launch {
+            mutex.withLock { data = load() }
             account.state.collect { st ->
                 val uid = (st as? AccountState.SignedIn)?.uid
                 if (uid == activeUid) return@collect
@@ -154,7 +164,7 @@ class LibrarySync(
                 .distinctUntilChanged { a, b -> a.first === b.first && a.second === b.second }
                 .debounce(700)
                 .collect {
-                    val changed = mutex.withLock {
+                    val changed = runCatching { mutex.withLock {
                         if (activeUid != uid) return@withLock false
                         // The state now, not the one that triggered this: a merge may have
                         // shown other devices' changes meanwhile (those aren't changes made here).
@@ -162,7 +172,7 @@ class LibrarySync(
                         val r = SyncRecorder.record(data.lib, now.playlists, now.liked, System.currentTimeMillis())
                         if (r.changed.isEmpty()) false
                         else { data = data.copy(lib = r.library, dirty = data.dirty + r.changed); saveSoon(); true }
-                    }
+                    } }.getOrElse { e -> if (e is CancellationException) throw e; false }
                     if (changed) kick.trySend(Unit)
                 }
         }
@@ -170,8 +180,10 @@ class LibrarySync(
         kick.trySend(Unit)
         var failures = 0
         while (true) {
-            // Wait for a change (here or elsewhere); a full check every few minutes as a safety net.
-            withTimeoutOrNull(if (foreground) 5 * 60_000L else 30 * 60_000L) { kick.receive() }
+            // Wait for a change (here or elsewhere), or retry after a failure ("Sinkronkan
+            // sekarang" doesn't wait for that); a full check every few minutes as a safety net.
+            val idle = if (failures > 0) backoff(failures) else if (foreground) 5 * 60_000L else 30 * 60_000L
+            withTimeoutOrNull(idle) { kick.receive() }
             delay(300) // a burst of changes becomes one upload
             _status.value = SyncStatus.Syncing
             try {
@@ -189,10 +201,12 @@ class LibrarySync(
             } catch (e: IOException) {
                 failures++
                 _status.value = SyncStatus.Offline
-            }
-            if (failures > 0) {
-                delay(backoff(failures))
-                kick.trySend(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // E.g. a Wi-Fi login page instead of the database's answer.
+                failures++
+                _status.value = SyncStatus.Failed(tr("Jawaban server tidak dikenali, dicoba lagi nanti", "Unexpected server answer, trying again later"))
             }
         }
     }
@@ -215,16 +229,16 @@ class LibrarySync(
             } catch (e: AccountException) {
                 if (account.isSessionGone(e)) return
                 failures++
-            } catch (e: IOException) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 failures++
             }
             delay(if (failures == 0) 1_000 else backoff(failures))
         }
     }
 
-    private fun backoff(failures: Int): Long = when (failures) {
-        1 -> 5_000L; 2 -> 15_000L; 3 -> 30_000L; 4 -> 60_000L; else -> 5 * 60_000L
-    }
+    private fun backoff(failures: Int): Long = retryDelays[(failures - 1).coerceIn(0, retryDelays.lastIndex)]
 
     private fun dbMessage(e: DatabaseException) = when (e.status) {
         401, 403 -> tr("Database menolak akses. Periksa aturan (rules) Firebase.", "The database refused access. Check the Firebase rules.")

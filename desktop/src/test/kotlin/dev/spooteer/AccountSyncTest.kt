@@ -8,6 +8,8 @@ import dev.spooteer.data.account.AccountException
 import dev.spooteer.data.account.AccountState
 import dev.spooteer.data.account.LibrarySync
 import dev.spooteer.data.account.NocturneAccount
+import dev.spooteer.data.account.SyncLibrary
+import dev.spooteer.data.account.SyncProjection
 import dev.spooteer.data.account.SyncStatus
 import dev.spooteer.data.local.LocalStore
 import dev.spooteer.data.local.PlainStore
@@ -73,7 +75,10 @@ class AccountSyncTest {
             http, SecureStore(ctx), plain, apiKey = "test-key", configured = true,
             identityUrl = "${fake.base}/identity", tokenUrl = "${fake.base}/token",
         )
-        val sync = LibrarySync(ctx.filesDir, store, account, AccountDatabase(http, account, "${fake.base}/db"), plain)
+        val sync = LibrarySync(
+            ctx.filesDir, store, account, AccountDatabase(http, account, "${fake.base}/db"), plain,
+            retryDelays = listOf(200L, 400L, 800L),
+        )
 
         fun songs(name: String) = store.state.value.playlists.firstOrNull { it.name == name }?.tracks?.map { it.id.removePrefix("yt:") }
         fun names() = store.state.value.playlists.map { it.name }.toSet()
@@ -176,6 +181,89 @@ class AccountSyncTest {
         assertEquals(setOf("Santai"), phone.names())
     }
 
+    /** Both signed in and in sync: the phone with "Santai", the laptop with "Kerja". */
+    private suspend fun pair(email: String): Pair<Device, Device> {
+        val phone = Device("p-$email")
+        val laptop = Device("l-$email")
+        phone.store.update { it.copy(playlists = listOf(LocalPlaylist("p1", "Santai", LocalStore.SOURCE_WAVE, listOf(song("A"))))) }
+        laptop.store.update { it.copy(playlists = listOf(LocalPlaylist("p2", "Kerja", LocalStore.SOURCE_WAVE, listOf(song("D"))))) }
+        phone.account.signUp(email, "rahasia1")
+        laptop.account.signIn(email, "rahasia1")
+        phone.go(); laptop.go()
+        eventually("in sync") { phone.names() == setOf("Santai", "Kerja") && laptop.names() == setOf("Santai", "Kerja") }
+        return phone to laptop
+    }
+
+    private fun serverView(uid: String): Pair<List<LocalPlaylist>, List<Track>> {
+        val lib = Json { ignoreUnknownKeys = true }.decodeFromJsonElement(SyncLibrary.serializer(), fake.user(uid) ?: JsonObject(emptyMap()))
+        return SyncProjection.playlists(lib) to SyncProjection.liked(lib)
+    }
+
+    @Test fun aWifiLoginPageServerErrorsAndNoConnectionDontBreakSyncing() = runBlocking {
+        val (phone, laptop) = pair("wifi@example.com")
+
+        // A café / campus Wi-Fi answering with its login page instead of the database.
+        fake.mode = FakeFirebase.Mode.WIFI_LOGIN_PAGE
+        phone.store.addToPlaylist("p1", listOf(song("X")))
+        eventually("phone reports the problem") { phone.sync.status.value is SyncStatus.Failed }
+
+        // The server answers with errors.
+        fake.mode = FakeFirebase.Mode.ERROR_503
+        laptop.store.renamePlaylist("p2", "Kerja Pagi")
+        eventually("laptop reports the problem") { laptop.sync.status.value is SyncStatus.Failed }
+
+        // No connection at all.
+        fake.mode = FakeFirebase.Mode.NO_CONNECTION
+        phone.store.toggleLiked(song("L1"))
+        laptop.store.addToPlaylist("p1", listOf(song("Y")))
+        eventually("both offline") { phone.sync.status.value == SyncStatus.Offline && laptop.sync.status.value == SyncStatus.Offline }
+        // Still usable meanwhile.
+        assertEquals(listOf("A", "X"), phone.songs("Santai"))
+
+        // Back online: everything made while it was broken arrives, nothing is lost.
+        fake.mode = FakeFirebase.Mode.OK
+        eventually("everything arrived", 20_000) {
+            phone.songs("Santai") == listOf("A", "X", "Y") && laptop.songs("Santai") == listOf("A", "X", "Y") &&
+                "Kerja Pagi" in phone.names() && phone.liked() == setOf("L1") && laptop.liked() == setOf("L1")
+        }
+        eventually("both synced") { phone.sync.status.value is SyncStatus.Synced && laptop.sync.status.value is SyncStatus.Synced }
+    }
+
+    @Test fun fastEditsOnBothDevicesAtOnceEndTheSame() = runBlocking {
+        val (phone, laptop) = pair("cepat@example.com")
+        val pool = (1..30).map { song("S$it") }
+        val r = kotlin.random.Random(7)
+        // ~6 s of quick edits on both devices, sometimes with a flaky connection.
+        repeat(150) { step ->
+            for (d in listOf(phone, laptop)) {
+                val pls = d.store.state.value.playlists
+                when (r.nextInt(8)) {
+                    0, 1 -> pls.randomOrNull(r)?.let { d.store.addToPlaylist(it.id, listOf(pool.random(r))) }
+                    2 -> pls.randomOrNull(r)?.let { p -> if (p.tracks.isNotEmpty()) d.store.removeFromPlaylist(p.id, r.nextInt(p.tracks.size)) }
+                    3 -> pls.randomOrNull(r)?.let { d.store.renamePlaylist(it.id, "N${r.nextInt(100)}") }
+                    4 -> pls.randomOrNull(r)?.let { p -> if (p.tracks.size > 1) d.store.movePlaylistTracks(p.id, p.tracks.indices.shuffled(r)) }
+                    5 -> d.store.toggleLiked(pool.random(r))
+                    6 -> if (r.nextInt(6) == 0) d.store.createPlaylist("Baru $step")
+                    7 -> if (pls.size > 2 && r.nextInt(8) == 0) d.store.deletePlaylist(pls.random(r).id)
+                }
+            }
+            if (step % 50 == 20) fake.mode = FakeFirebase.Mode.NO_CONNECTION
+            if (step % 50 == 30) fake.mode = FakeFirebase.Mode.OK
+            delay(40)
+        }
+        fake.mode = FakeFirebase.Mode.OK
+        val uid = phone.account.signedIn!!.uid
+        eventually("both the same as the account", 30_000) {
+            val p = phone.store.state.value
+            val l = laptop.store.state.value
+            p.playlists == l.playlists && p.liked == l.liked && serverView(uid) == (p.playlists to p.liked)
+        }
+        val p = phone.store.state.value
+        assertEquals(p.playlists.size, p.playlists.map { it.id }.toSet().size)
+        p.playlists.forEach { pl -> assertEquals(pl.tracks.size, pl.tracks.map { it.id }.toSet().size) }
+        assertEquals(p.liked.size, p.liked.map { it.id }.toSet().size)
+    }
+
     @Test fun wrongPasswordAndExistingEmailGiveClearMessages() = runBlocking {
         val a = Device("a")
         a.account.signUp("x@example.com", "rahasia1")
@@ -189,7 +277,13 @@ class AccountSyncTest {
 }
 
 /** Just enough of Firebase Authentication + Realtime Database REST for the tests. */
-private class FakeFirebase {
+internal class FakeFirebase {
+    enum class Mode { OK, WIFI_LOGIN_PAGE, ERROR_503, NO_CONNECTION }
+
+    /** How the database answers (sign-in keeps working). */
+    @Volatile var mode = Mode.OK
+        set(value) { field = value; if (value != Mode.OK) streams.forEach { it.second.put(STOP) } }
+
     private val json = Json
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val base: String get() = "http://127.0.0.1:${server.address.port}"
@@ -237,6 +331,9 @@ private class FakeFirebase {
         when {
             path.startsWith("/identity/") -> identity(ex, path.substringAfter("/identity/"), body)
             path == "/token" -> tokenRefresh(ex, body)
+            path.startsWith("/db/") && mode == Mode.NO_CONNECTION -> ex.close() // connection drops without an answer
+            path.startsWith("/db/") && mode == Mode.ERROR_503 -> send(ex, 503, "Service Unavailable")
+            path.startsWith("/db/") && mode == Mode.WIFI_LOGIN_PAGE -> send(ex, 200, "<html><body>Login Wi-Fi Kampus</body></html>")
             path.startsWith("/db/") -> database(ex, path.removePrefix("/db/").removeSuffix(".json"), query, body)
             else -> send(ex, 404, "{}")
         }
@@ -269,6 +366,7 @@ private class FakeFirebase {
                 if (u == null || u.password != password) return error(ex, "INVALID_LOGIN_CREDENTIALS")
                 session(ex, u)
             }
+            "accounts:sendOobCode" -> send(ex, 200, buildJsonObject { put("email", email ?: "") }.toString())
             "accounts:delete" -> {
                 val uid = uidOf(req["idToken"]?.jsonPrimitive?.content) ?: return error(ex, "INVALID_ID_TOKEN")
                 users.values.removeIf { it.uid == uid }
