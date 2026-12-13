@@ -59,9 +59,12 @@ class AccountSyncTest {
 
     @Before fun setUp() { fake = FakeFirebase().also { it.start() } }
 
-    @After fun tearDown() {
-        devices.forEach { it.dir.deleteRecursively() }
+    @After fun tearDown() = runBlocking {
+        // Stop syncing and let the last saves finish before the folders go.
+        devices.forEach { it.account.signOut() }
+        delay(800)
         fake.stop()
+        devices.forEach { it.dir.deleteRecursively() }
     }
 
     private fun song(n: String) = Track("yt:$n", "Song $n", listOf("Artist"))
@@ -262,6 +265,54 @@ class AccountSyncTest {
         assertEquals(p.playlists.size, p.playlists.map { it.id }.toSet().size)
         p.playlists.forEach { pl -> assertEquals(pl.tracks.size, pl.tracks.map { it.id }.toSet().size) }
         assertEquals(p.liked.size, p.liked.map { it.id }.toSet().size)
+    }
+
+    @Test fun sameNamedPlaylistsOnBothDevicesBecomeOne() = runBlocking {
+        val phone = Device("same-p")
+        val laptop = Device("same-l")
+        phone.store.update { it.copy(
+            playlists = listOf(
+                LocalPlaylist("p1", "Santai", LocalStore.SOURCE_WAVE, listOf(song("A"), song("B"), song("C"))),
+                LocalPlaylist("sp1", "Top Hits", "Spotify", listOf(song("H1"))),
+            ),
+            liked = listOf(song("L1"), song("L2")),
+        ) }
+        laptop.store.update { it.copy(
+            playlists = listOf(
+                LocalPlaylist("p9", "santai ", LocalStore.SOURCE_WAVE, listOf(song("B"), song("C"), song("D"))),
+                LocalPlaylist("p8", "Kerja", LocalStore.SOURCE_WAVE, listOf(song("K"))),
+                LocalPlaylist("sp1", "Top Hits", "Spotify", listOf(song("H2"))),
+            ),
+            liked = listOf(song("L2"), song("L3")),
+            trackSorts = mapOf("local:pl:p9" to "TITLE"),
+        ) }
+        phone.account.signUp("sama@example.com", "rahasia1")
+        phone.go()
+        eventually("phone uploaded") { phone.sync.status.value is SyncStatus.Synced }
+        laptop.account.signIn("sama@example.com", "rahasia1")
+        laptop.go()
+
+        // One "Santai" with the songs of both, one "Top Hits", likes once each.
+        eventually("merged on both") {
+            listOf(phone, laptop).all { d ->
+                val s = d.store.state.value
+                s.playlists.map { it.name }.sorted() == listOf("Kerja", "Santai", "Top Hits") &&
+                    d.songs("Santai")?.toSet() == setOf("A", "B", "C", "D") && d.songs("Top Hits")?.toSet() == setOf("H1", "H2") &&
+                    d.liked() == setOf("L1", "L2", "L3")
+            }
+        }
+        for (d in listOf(phone, laptop)) {
+            val s = d.store.state.value
+            assertEquals(s.playlists.size, s.playlists.map { it.id }.toSet().size)
+            s.playlists.forEach { p -> assertEquals(p.tracks.size, p.tracks.map { it.id }.toSet().size) }
+            assertEquals(s.liked.size, s.liked.map { it.id }.toSet().size)
+        }
+        // The laptop's sort setting followed its "Santai".
+        assertEquals("TITLE", laptop.store.state.value.trackSorts["local:pl:p1"])
+
+        // Later, a new playlist with a name that exists stays separate: you made it on purpose.
+        laptop.store.createPlaylist("Santai")
+        eventually("two Santai on the phone") { phone.store.state.value.playlists.count { it.name == "Santai" } == 2 }
     }
 
     @Test fun wrongPasswordAndExistingEmailGiveClearMessages() = runBlocking {

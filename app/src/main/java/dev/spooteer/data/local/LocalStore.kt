@@ -128,8 +128,12 @@ class LocalStore(context: Context) {
                 // older snapshot on disk after a newer one.
                 val snapshot = _state.value
                 val tmp = File(file.parentFile, file.name + ".tmp")
-                tmp.writeText(json.encodeToString(LocalState.serializer(), snapshot))
-                replaceFile(tmp, file) // atomic replace, no half-written state on crash
+                // A failed write (storage full, folder gone) must not close the app: the
+                // data stays in memory and the next change writes it again.
+                runCatching {
+                    tmp.writeText(json.encodeToString(LocalState.serializer(), snapshot))
+                    replaceFile(tmp, file) // atomic replace, no half-written state on crash
+                }.onFailure { System.err.println("Nocturne: saving failed: $it") }
             }
         }
     }

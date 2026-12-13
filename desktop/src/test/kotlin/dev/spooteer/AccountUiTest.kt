@@ -47,6 +47,7 @@ class AccountUiTest {
     }
 
     @After fun tearDown() {
+        Thread.sleep(800) // the last saves finish before the folder goes
         fake.stop()
         dir.deleteRecursively()
     }

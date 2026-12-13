@@ -1,6 +1,7 @@
 package dev.spooteer.data.account
 
 import dev.spooteer.data.local.LocalStore
+import dev.spooteer.data.model.CollectionRef
 import dev.spooteer.data.local.PlainStore
 import dev.spooteer.data.local.replaceFile
 import dev.spooteer.i18n.tr
@@ -57,6 +58,8 @@ private data class SyncFile(
     /** Paths changed here that the account doesn't have yet. */
     val dirty: Set<String> = emptySet(),
     val lastSyncAt: Long = 0,
+    /** This device's playlists were merged into the account once (first sign-in done). */
+    val joined: Boolean = false,
 )
 
 /**
@@ -165,7 +168,9 @@ class LibrarySync(
                 .debounce(700)
                 .collect {
                     val changed = runCatching { mutex.withLock {
-                        if (activeUid != uid) return@withLock false
+                        // Before the first sign-in merge, nothing is recorded: that merge takes
+                        // everything on this device as it is then.
+                        if (activeUid != uid || !data.joined) return@withLock false
                         // The state now, not the one that triggered this: a merge may have
                         // shown other devices' changes meanwhile (those aren't changes made here).
                         val now = store.state.value
@@ -278,6 +283,7 @@ class LibrarySync(
             if (activeUid != uid) return
             // 2. Merge and show. Changes made here are recorded against what this device showed
             //    before the merge (a playlist that only exists in the account isn't "deleted here").
+            if (!data.joined) adoptSameNames(remotePlaylists.values)
             showLocally { lib ->
                 val playlists = HashMap(lib.playlists)
                 for ((key, remote) in remotePlaylists) playlists[key] = playlists[key]?.let { SyncMerge.playlist(it, remote) } ?: remote
@@ -299,7 +305,7 @@ class LibrarySync(
             val since = data.since.toMutableMap()
             remotePlaylists.values.maxOfOrNull { it.u }?.let { since[SyncKeys.PLAYLISTS] = maxOf(since[SyncKeys.PLAYLISTS] ?: 0, it) }
             remoteLikes.values.maxOfOrNull { it.u }?.let { since[SyncKeys.LIKED] = maxOf(since[SyncKeys.LIKED] ?: 0, it) }
-            data = data.copy(dirty = dirty, since = since)
+            data = data.copy(dirty = dirty, since = since, joined = true)
             save()
         }
 
@@ -364,6 +370,31 @@ class LibrarySync(
                 data = data.copy(lib = merged, dirty = data.dirty + rec.changed)
                 return
             }
+        }
+    }
+
+    /**
+     * First sign-in here: your playlists named like one of yours already in the account become
+     * that playlist (see [SyncJoin]); their sort setting and download group follow along.
+     */
+    private fun adoptSameNames(account: Collection<SyncPlaylist>) {
+        store.tryUpdate { s ->
+            val r = SyncJoin.adopt(s.playlists, account)
+            if (r.renamed.isEmpty()) return@tryUpdate null
+            val refs = HashMap<String, String>()
+            for ((old, new) in r.renamed) {
+                refs[old] = new
+                refs[CollectionRef.LOCAL_PLAYLIST + old] = CollectionRef.LOCAL_PLAYLIST + new
+            }
+            val groups = s.downloadGroups
+                .map { g -> refs[g.id]?.let { g.copy(id = it) } ?: g }
+                .groupBy { it.id }
+                .map { (_, same) -> same.first().copy(trackIds = same.flatMap { it.trackIds }.distinct()) }
+            s.copy(
+                playlists = r.playlists,
+                trackSorts = s.trackSorts.mapKeys { refs[it.key] ?: it.key },
+                downloadGroups = groups,
+            )
         }
     }
 

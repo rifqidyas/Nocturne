@@ -313,6 +313,63 @@ class SyncModelTest {
         repeat(300) { randomRun(10_000 + it, removals = false) }
     }
 
+    // ---- First sign-in: same-named playlists you made become one ----------------------------
+
+    private fun account(vararg ps: LocalPlaylist): Collection<dev.spooteer.data.account.SyncPlaylist> {
+        val d = Device(ps.toList())
+        d.record(1_000)
+        return d.lib.playlists.values
+    }
+
+    @Test fun sameNameBecomesTheAccountsPlaylist() {
+        val acc = account(wave("phone1", "Santai", "A", "B", "C"))
+        val r = dev.spooteer.data.account.SyncJoin.adopt(
+            listOf(wave("lap9", "  santai ", "B", "C", "D"), wave("lap2", "Kerja", "E")), acc,
+        )
+        assertEquals(mapOf("lap9" to "phone1"), r.renamed)
+        assertEquals(listOf("phone1", "lap2"), r.playlists.map { it.id })
+        assertEquals("Santai", r.playlists[0].name)
+    }
+
+    @Test fun thenTheSongsOfBothAreInOnePlaylist() {
+        val phone = Device(listOf(wave("phone1", "Santai", "A", "B", "C")))
+        phone.record(1_000)
+        val laptop = Device(listOf(wave("lap9", "SANTAI", "B", "C", "D")))
+        laptop.playlists = dev.spooteer.data.account.SyncJoin.adopt(laptop.playlists, phone.lib.playlists.values).playlists
+        laptop.record(2_000)
+        sync(phone, laptop)
+        assertEquals(1, phone.playlists.size)
+        assertEquals(setOf("A", "B", "C", "D"), phone.songs("phone1").toSet())
+        assertEquals(phone.songs("phone1").size, phone.songs("phone1").toSet().size)
+    }
+
+    @Test fun importsDeletedAndOtherNamesAreLeftAlone() {
+        val gone = Device(listOf(wave("old", "Lama", "A")))
+        gone.record(1_000); gone.playlists = emptyList(); gone.record(2_000) // deleted in the account
+        val acc = gone.lib.playlists.values + account(
+            wave("phone1", "Santai", "A"),
+            LocalPlaylist("sp1", "Top Hits", "Spotify", listOf(song("A"))),
+        )
+        val local = listOf(
+            wave("lap1", "Lama", "B"),                                            // only a deleted one has that name
+            LocalPlaylist("sp2", "Santai", "Spotify", listOf(song("C"))),         // an import, not yours
+            wave("lap3", "Top Hits", "D"),                                        // the account's one is an import
+            wave("lap4", "Santai Pagi", "E"),                                     // another name
+        )
+        val r = dev.spooteer.data.account.SyncJoin.adopt(local, acc)
+        assertEquals(emptyMap<String, String>(), r.renamed)
+        assertEquals(local, r.playlists)
+    }
+
+    @Test fun twoOfYoursWithThatNameBecomeOneWithoutDuplicates() {
+        val acc = account(wave("phone1", "Santai", "A"))
+        val r = dev.spooteer.data.account.SyncJoin.adopt(
+            listOf(wave("x", "Santai", "B", "C"), wave("y", "santai", "C", "D")), acc,
+        )
+        assertEquals(listOf("phone1"), r.playlists.map { it.id })
+        assertEquals(listOf("yt:B", "yt:C", "yt:D"), r.playlists.single().tracks.map { it.id })
+    }
+
     @Test fun keysAreSafeForTheDatabase() {
         assertEquals("yt:abc", SyncKeys.of("yt:abc"))
         assertEquals("a%2Eb%2Fc%23d%24e%5Bf%5D", SyncKeys.of("a.b/c#d\$e[f]"))

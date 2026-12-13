@@ -328,3 +328,46 @@ object SyncRecorder {
         return x
     }
 }
+
+/**
+ * First sign-in on a device: a playlist you made in Nocturne with the same name as one you
+ * made on another device (already in the account) becomes that playlist instead of a second
+ * one with the same name. Names match ignoring upper/lower case and outer spaces. Imported
+ * playlists already match by their Spotify id.
+ */
+object SyncJoin {
+    fun nameKey(name: String) = name.trim().lowercase()
+
+    /** Your playlists after joining, and which ids changed (old id -> the account's id). */
+    data class Result(val playlists: List<LocalPlaylist>, val renamed: Map<String, String>)
+
+    fun adopt(local: List<LocalPlaylist>, account: Collection<SyncPlaylist>): Result {
+        val accountIds = account.mapTo(HashSet()) { it.id }
+        // Several in the account with that name: the oldest one.
+        val byName = account
+            .filter { it.present && it.source == LocalStore.SOURCE_WAVE }
+            .sortedWith(compareBy<SyncPlaylist>({ it.createdAt }, { it.id }))
+            .groupBy { nameKey(it.name) }
+            .mapValues { it.value.first() }
+
+        val renamed = LinkedHashMap<String, String>()
+        val out = ArrayList<LocalPlaylist>()
+        val place = HashMap<String, Int>()
+        for (p in local) {
+            val target = if (p.source == LocalStore.SOURCE_WAVE && p.id !in accountIds) byName[nameKey(p.name)] else null
+            val mine = if (target == null) p else p.copy(id = target.id, name = target.name).also { renamed[p.id] = target.id }
+            val at = place[mine.id]
+            if (at == null) {
+                place[mine.id] = out.size
+                out += mine
+            } else {
+                // Two of yours became the same playlist: one list, each song once.
+                val prev = out[at]
+                val have = prev.tracks.mapTo(HashSet()) { it.id }
+                val more = mine.tracks.filter { have.add(it.id) }
+                out[at] = prev.copy(tracks = prev.tracks + more, addOrder = prev.addOrder?.plus(more.map { it.id }))
+            }
+        }
+        return Result(out, renamed)
+    }
+}
