@@ -40,8 +40,9 @@ android {
         buildConfigField("String", "FIREBASE_API_KEY", firebase("apiKey"))
         buildConfigField("String", "FIREBASE_DATABASE_URL", firebase("databaseUrl"))
         buildConfigField("String", "FIREBASE_GOOGLE_WEB_CLIENT_ID", firebase("googleWebClientId"))
-        buildConfigField("String", "FIREBASE_GOOGLE_DESKTOP_CLIENT_ID", firebase("googleDesktopClientId"))
-        buildConfigField("String", "FIREBASE_GOOGLE_DESKTOP_CLIENT_SECRET", firebase("googleDesktopClientSecret"))
+        // The Windows sign-in client is only used by the Windows app: not put in the APK.
+        buildConfigField("String", "FIREBASE_GOOGLE_DESKTOP_CLIENT_ID", "\"\"")
+        buildConfigField("String", "FIREBASE_GOOGLE_DESKTOP_CLIENT_SECRET", "\"\"")
     }
 
     signingConfigs {

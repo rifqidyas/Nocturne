@@ -42,11 +42,15 @@ Pengaturan, kartu "Akun Nocturne" hanya bertuliskan "Belum tersedia di versi ini
 
 Langkah ini diperlukan agar "Lanjutkan dengan Google" di HP berfungsi.
 
-1. Klik ikon roda gigi → **Project settings**, tab **General**.
-2. Salin **Web API Key** ke `apiKey`.
+1. Klik ikon roda gigi → **Project settings**, tab **General**. Di konsol yang baru,
+   **Web API Key** baru muncul setelah ada aplikasi terdaftar.
+2. Di **Your apps**, klik ikon **`</>`** (Web), beri nama `Nocturne`, jangan centang
+   Firebase Hosting, lalu **Register app**. Dari kode `firebaseConfig` yang muncul, salin
+   `apiKey` (diawali `AIza`) ke `apiKey`. Jangan pakai kunci dari aplikasi Android: kunci
+   itu dikunci untuk HP Android saja, sehingga versi Windows akan ditolak.
 3. Di **Your apps**, klik **Add app → Android**:
    - Package name: `dev.nocturne.music`
-   - App nickname: `Nocturne`
+   - App nickname: `Nocturne Android`
    - **Register app**. File `google-services.json` tidak perlu diunduh; lewati sampai selesai.
 4. Pada aplikasi Android itu, klik **Add fingerprint** dan masukkan dua sidik jari
    sertifikat rilis Nocturne:
@@ -61,16 +65,23 @@ Google Cloud.
 
 1. Buka <https://console.cloud.google.com> dan pilih proyek yang sama (nama Nocturne).
 2. Menu **APIs & Services → OAuth consent screen** (di tampilan baru: **Google Auth Platform**):
-   - **Branding**: nama aplikasi `Nocturne`, isi email dukungan.
+   - **Branding**: nama aplikasi `Nocturne`, isi email dukungan. Jangan upload logo (itu
+     memicu verifikasi), dan biarkan kolom domain kosong. Peringatan "Your branding needs to
+     be verified" boleh diabaikan: layar login Google menampilkan alamat proyek, bukan nama
+     Nocturne, tetapi login tetap berfungsi.
    - **Audience**: pilih **External**, lalu klik **Publish app** agar statusnya
-     **In production**. Kalau masih *Testing*, hanya akun yang didaftarkan sebagai test user
-     yang bisa login Google. Nocturne hanya meminta email dan nama (openid, email, profile),
-     jadi tidak perlu verifikasi Google.
+     **In production**. Kalau tombolnya tertulis **Back to testing**, berarti sudah In
+     production. Kalau masih *Testing*, hanya akun yang didaftarkan sebagai test user yang
+     bisa login Google. Nocturne hanya meminta email dan nama (openid, email, profile), jadi
+     tidak perlu verifikasi Google dan batas "OAuth user cap" tidak berlaku.
+   - Banner "Start your Free Trial" tidak perlu diklik (itu meminta kartu kredit).
 3. **Clients** (atau **Credentials**) → **Create client**:
    - Application type: **Desktop app**
    - Name: `Nocturne Windows`
    - **Create**. Salin **Client ID** ke `googleDesktopClientId` dan **Client secret** ke
      `googleDesktopClientSecret`.
+4. `googleWebClientId` adalah Client ID dari **Web client (auto created by Google Service)**
+   di daftar **Clients**, sama dengan Web client ID di Firebase (langkah 2).
 
 ## 6. Isi firebase.properties
 
