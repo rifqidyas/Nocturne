@@ -29,3 +29,5 @@ test-fixtures/
 
 # Nocturne account (Firebase project settings, see docs/firebase-setup.md)
 firebase.properties
+# Firebase CLI deploy cache
+.firebase/
