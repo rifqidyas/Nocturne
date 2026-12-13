@@ -22,7 +22,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -69,6 +71,7 @@ import dev.spooteer.playback.PlayerController
 import dev.spooteer.ui.components.ErrorBox
 import dev.spooteer.ui.components.LoadingBox
 import dev.spooteer.ui.navigation.openCollection
+import dev.spooteer.ui.screens.AddSongsPanel
 import dev.spooteer.ui.screens.Load
 import dev.spooteer.ui.screens.PlaylistNameDialog
 import dev.spooteer.ui.screens.TrackPlace
@@ -181,6 +184,8 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
     var renaming by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
+    // "Tambah lagu" panel on the right (playlists stored here: made in Nocturne or imported).
+    var adding by remember(ref.id) { mutableStateOf(false) }
     val totalMs = tracks.sumOf { it.durationMs }
     val offline = tracks.count { dl[it.id] == DlState.DONE }
 
@@ -217,6 +222,11 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                 DkButton(tr("Acak", "Shuffle"), { if (inOrder.isNotEmpty()) player.play(inOrder, inOrder.indices.random(), shuffle = true) },
                     Modifier.weight(1f), icon = Icons.Default.Shuffle, height = 44.dp)
             }
+            if (localPlaylist != null) DkButton(
+                if (adding) tr("Tutup panel tambah", "Close add panel") else tr("Tambah lagu", "Add songs"),
+                { adding = !adding }, Modifier.fillMaxWidth(),
+                icon = if (adding) Icons.Default.Close else Icons.Default.Add, kind = if (adding) BtnKind.LINE else BtnKind.SOFT, height = 40.dp,
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (localPlaylist != null) {
                     val byLink = localPlaylist.id.startsWith("spotify-playlist-") || localPlaylist.id.startsWith("spotify-album-")
@@ -319,7 +329,7 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                     if (tracks.isEmpty()) item {
                         ErrorBox(when {
                             ref.kind == CollectionType.LIKED -> tr("Lagu yang kamu sukai akan muncul di sini.", "Songs you like will show up here.")
-                            own -> tr("Playlist masih kosong. Tambahkan lagu lewat klik kanan → Tambahkan ke playlist.", "This playlist is empty. Add songs with right click → Add to playlist.")
+                            own -> tr("Playlist masih kosong. Klik Tambah lagu di kiri untuk mencari lagu atau memilih dari saran.", "This playlist is empty. Click Add songs on the left to search for songs or pick from suggestions.")
                             else -> tr("Tidak ada lagu.", "No songs.")
                         })
                     }
@@ -358,6 +368,14 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                 }
             }
         }
+
+        // ---- "Tambah lagu": search, suggestions, recently played, liked ----------------------
+        if (adding && localPlaylist != null) AddSongsPanel(
+            localPlaylist.id, player,
+            modifier = Modifier.width(380.dp).fillMaxHeight().padding(top = 20.dp, end = 20.dp, bottom = 20.dp)
+                .clip(RoundedCornerShape(20.dp)).background(Dk.Panel).padding(top = 8.dp),
+            onClose = { adding = false },
+        )
     }
 
     if (renaming && localPlaylist != null) PlaylistNameDialog(

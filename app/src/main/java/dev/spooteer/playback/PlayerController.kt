@@ -173,6 +173,31 @@ class PlayerController(private val context: Context) {
     }
 
     /**
+     * Plays [track] right now without dropping the queue (trying a song in "Tambah lagu"): it goes
+     * right after the current song and starts; the rest of the queue plays after it as before.
+     */
+    fun playNow(track: Track) {
+        if (c.link.routePlay(listOf(track), 0, false)) return
+        if (c.store.isUnavailable(track.id)) {
+            android.widget.Toast.makeText(context, dev.spooteer.i18n.tr("\"${track.title}\" tidak ada di YouTube Music. Pilih sumbernya lewat menu ⋮.", "\"${track.title}\" isn't on YouTube Music. Choose a source from the ⋮ menu."),
+                android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        c.trackRegistry[track.id] = track
+        withController { mc ->
+            if (mc.mediaItemCount == 0) {
+                mc.setMediaItem(QueueItems.forTrack(track)); mc.prepare(); mc.play()
+                return@withController
+            }
+            val at = mc.currentMediaItemIndex + 1
+            mc.addMediaItem(at, QueueItems.forTrack(track))
+            mc.seekTo(at, 0)
+            mc.prepare()
+            mc.play()
+        }
+    }
+
+    /**
      * The songs after the current one in a new play order ([order]: queue places, from
      * dragging them in the queue). The service applies it, also with shuffle on.
      */

@@ -2,6 +2,11 @@ package dev.spooteer.ui.screens
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -140,6 +145,8 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
     var refreshing by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    // "Tambah lagu" sheet (playlists stored here: made in Nocturne or imported).
+    var adding by remember { mutableStateOf(false) }
     val ownPlaylist = localPlaylist?.source == LocalStore.SOURCE_WAVE
     val tint = Sp.tintFor(ref.id)
     val tracks = (detail as? Load.Ok)?.data?.tracks.orEmpty()
@@ -244,6 +251,7 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
                                 if (refreshing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Sp.Accent)
                                 else Icon(Icons.Default.Sync, tr("Perbarui dari Spotify", "Update from Spotify"), tint = Sp.TextDim)
                             }
+                            if (localPlaylist != null) AddPill { adding = true }
                         }
                         !isLocalList -> {
                             val saved = local.saved.any { it.id == ref.id }
@@ -299,8 +307,8 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
                         ref.kind == CollectionType.LIKED -> tr("Lagu yang kamu sukai akan muncul di sini.", "Songs you like will show up here.")
                         ref.kind == CollectionType.DOWNLOADS -> tr("Lagu yang diunduh akan muncul di sini dan bisa diputar tanpa internet.",
                             "Downloaded songs show up here and play without internet.")
-                        ownPlaylist -> tr("Playlist masih kosong. Tambahkan lagu lewat ⋮ → Tambahkan ke playlist.",
-                            "This playlist is empty. Add songs with ⋮ → Add to playlist.")
+                        ownPlaylist -> tr("Playlist masih kosong. Ketuk + Tambah di atas untuk mencari lagu atau memilih dari saran.",
+                            "This playlist is empty. Tap + Add above to search for songs or pick from suggestions.")
                         else -> tr("Tidak ada lagu.", "No songs.")
                     })
                 }
@@ -360,6 +368,8 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
         onDismiss = { sorting = false },
     )
 
+    if (adding && localPlaylist != null) AddSongsSheet(localPlaylist.id, player) { adding = false }
+
     if (renaming && localPlaylist != null) PlaylistNameDialog(
         tr("Ganti nama playlist", "Rename playlist"), tr("Simpan", "Save"), initial = localPlaylist.name,
         onDismiss = { renaming = false },
@@ -379,6 +389,35 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
         dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmDelete = false }) { Text(tr("Batal", "Cancel")) } },
         containerColor = Sp.CardHigh,
     )
+}
+
+/** "+ Tambah" on a playlist stored here: opens the "Tambah lagu" sheet. */
+@Composable
+private fun AddPill(onClick: () -> Unit) {
+    Row(
+        Modifier.padding(start = 4.dp).clip(RoundedCornerShape(50)).background(Sp.CardHigh)
+            .clickable(onClick = onClick).padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.Add, null, tint = Sp.Text, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(tr("Tambah", "Add"), style = MaterialTheme.typography.labelLarge, color = Sp.Text)
+    }
+}
+
+/** Phone: "Tambah lagu" in a tall sheet over the playlist. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun AddSongsSheet(playlistId: String, player: PlayerController, onDismiss: () -> Unit) {
+    val state = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = Sp.CardHigh) {
+        AddSongsPanel(
+            playlistId, player,
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f).navigationBarsPadding().imePadding(),
+            onClose = { scope.launch { state.hide(); onDismiss() } },
+        )
+    }
 }
 
 @Composable
