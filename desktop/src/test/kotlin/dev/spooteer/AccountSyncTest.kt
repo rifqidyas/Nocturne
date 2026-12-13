@@ -80,6 +80,7 @@ class AccountSyncTest {
         )
         val sync = LibrarySync(
             ctx.filesDir, store, account, AccountDatabase(http, account, "${fake.base}/db"), plain,
+            dev.spooteer.data.account.DeviceInfo("Windows", name, "1.6.0"),
             retryDelays = listOf(200L, 400L, 800L),
         )
 
@@ -142,6 +143,18 @@ class AccountSyncTest {
         // Deleted on the laptop.
         laptop.store.deletePlaylist("p1")
         eventually("Santai gone on the phone") { phone.names() == setOf("Kerja Pagi") }
+
+        // The dashboard sees the account and both devices.
+        eventually("devices reported") { (fake.user(phone.account.signedIn!!.uid)?.get("devices") as? JsonObject)?.size == 2 }
+        val reported = fake.user(phone.account.signedIn!!.uid)!!
+        assertEquals("teman@example.com", reported["profile"]!!.jsonObject["email"]!!.jsonPrimitive.content)
+        val devs = reported["devices"]!!.jsonObject.values.map { it.jsonObject }
+        assertEquals(setOf("phone", "laptop"), devs.map { it["name"]!!.jsonPrimitive.content }.toSet())
+        assertTrue(devs.all { it["version"]!!.jsonPrimitive.content == "1.6.0" && it["lastSeen"]!!.jsonPrimitive.content.toLong() > 0 })
+        // Reporting doesn't wake the other device (no endless back and forth): the stamp stays put.
+        val stampBefore = fake.user(phone.account.signedIn!!.uid)!!["stamp"]
+        delay(2_000)
+        assertEquals(stampBefore, fake.user(phone.account.signedIn!!.uid)!!["stamp"])
 
         // What's stored: server upload times, no passwords, only this user's data.
         val user = fake.user(phone.account.signedIn!!.uid)!!

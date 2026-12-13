@@ -70,6 +70,9 @@ class AppContainer(private val context: Context) {
     val sync by lazy {
         dev.spooteer.data.account.LibrarySync(
             context.filesDir, store, account, dev.spooteer.data.account.AccountDatabase(http, account), plain,
+            dev.spooteer.data.account.DeviceInfo(
+                "Windows", System.getenv("COMPUTERNAME")?.takeIf { it.isNotBlank() } ?: "Windows", BuildConfig.VERSION_NAME,
+            ),
         )
     }
 

@@ -111,3 +111,22 @@ sama. Kalau ingin membatasi, batasi per API: **Identity Toolkit API** dan **Toke
   akun. Tidak ada yang hilang.
 - Yang disimpan hanya keterangan lagu (judul, artis, sampul, ID), bukan file musiknya.
   Unduhan offline tetap per perangkat.
+
+## Dashboard (opsional)
+
+Halaman web untuk memantau akun, perangkat, versi Nocturne, playlist, dan lagu disukai.
+Halaman ini hanya bisa dibuka oleh satu akun Google admin. Pengguna lain tetap hanya bisa
+membaca datanya sendiri.
+
+1. Di `firebase.properties`, isi `adminEmail` dengan akun Google admin.
+2. Pasang Firebase CLI (sekali), lalu login:
+   `npm install --prefix ..\.firebase-tools firebase-tools`, kemudian
+   `..\.firebase-tools\node_modules\.bin\firebase.cmd login`.
+3. Unggah dashboard beserta aturan database (aturan aplikasi ditambah akses baca admin):
+   `powershell -ExecutionPolicy Bypass -File dashboard\deploy.ps1`
+4. Buka `https://<project-id>.web.app` dan masuk dengan akun admin.
+
+Skrip ini menimpa aturan di tab **Rules** dengan `firebase/database.rules.json` ditambah
+akses admin. Kalau aturan diubah lewat konsol, jalankan skrip ini lagi agar tetap sama.
+Nocturne mencatat profil dan perangkat (nama, platform, versi, terakhir aktif) paling sering
+sekali per jam. Itulah yang ditampilkan di dashboard.

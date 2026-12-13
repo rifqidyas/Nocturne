@@ -39,6 +39,9 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 
+/** What the Nocturne dashboard shows about a device. */
+data class DeviceInfo(val platform: String, val name: String, val version: String)
+
 sealed interface SyncStatus {
     data object Off : SyncStatus
     data object Syncing : SyncStatus
@@ -75,6 +78,8 @@ class LibrarySync(
     private val account: NocturneAccount,
     private val db: AccountDatabase,
     plain: PlainStore,
+    /** This device as shown in the Nocturne dashboard: platform ("Android" / "Windows"), name, app version. */
+    private val device: DeviceInfo = DeviceInfo("?", "?", "?"),
     /** Waits after 1, 2, 3… failures in a row (shorter in tests). */
     private val retryDelays: List<Long> = listOf(5_000L, 15_000L, 30_000L, 60_000L, 5 * 60_000L),
 ) {
@@ -150,6 +155,7 @@ class LibrarySync(
 
     private fun activate(uid: String) {
         activeUid = uid
+        reportedAt = 0
         session = scope.launch { run(uid) }
         if (foreground) listener = scope.launch { listen(uid) }
     }
@@ -331,6 +337,38 @@ class LibrarySync(
             data = data.copy(lastSyncAt = System.currentTimeMillis())
             save()
         }
+        reportDevice(uid)
+    }
+
+    @Volatile private var reportedAt = 0L
+
+    /**
+     * Your profile and this device (platform, name, Nocturne version, last active) for the
+     * dashboard: once per app start and then at most hourly. Written without touching "stamp",
+     * so other devices aren't woken up for it.
+     */
+    private suspend fun reportDevice(uid: String) {
+        val now = System.currentTimeMillis()
+        if (now - reportedAt < 60 * 60_000L) return
+        val user = account.signedIn ?: return
+        val sv = buildJsonObject { put(".sv", "timestamp") }
+        val body = buildJsonObject {
+            put("profile", buildJsonObject {
+                user.email?.let { put("email", it) }
+                user.name?.let { put("name", it) }
+                user.photoUrl?.let { put("photo", it) }
+                put("at", sv)
+            })
+            put("devices/" + SyncKeys.of(deviceId), buildJsonObject {
+                put("platform", device.platform)
+                put("name", device.name)
+                put("version", device.version)
+                put("lastSeen", sv)
+            })
+        }
+        // Not worth a failed sync: tried again next time.
+        runCatching { db.update(uid, body) }.onSuccess { reportedAt = now }
+            .onFailure { if (it is CancellationException) throw it }
     }
 
     /** The node at a database path, ready to upload (upload time set by the server). */

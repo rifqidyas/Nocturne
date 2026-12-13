@@ -43,10 +43,12 @@ class AppContainer(private val context: Context) {
     val together by lazy { dev.spooteer.data.together.ListenTogether(http) { videoIdOf(it) } }
 
     /** "Hubungkan ke Windows": see and control Nocturne on a laptop, and hand the music over. */
-    val link by lazy {
-        val name = runCatching { android.provider.Settings.Global.getString(context.contentResolver, "device_name") }.getOrNull()
+    val link by lazy { dev.spooteer.data.connect.DeviceLink(http, secure, isWindows = false, deviceName = deviceName) }
+
+    /** The phone's name as set in Android settings (else its model). */
+    val deviceName: String by lazy {
+        runCatching { android.provider.Settings.Global.getString(context.contentResolver, "device_name") }.getOrNull()
             ?.takeIf { it.isNotBlank() } ?: android.os.Build.MODEL
-        dev.spooteer.data.connect.DeviceLink(http, secure, isWindows = false, deviceName = name)
     }
 
     /** In-app updates from GitHub Releases. */
@@ -68,6 +70,7 @@ class AppContainer(private val context: Context) {
     val sync by lazy {
         dev.spooteer.data.account.LibrarySync(
             context.filesDir, store, account, dev.spooteer.data.account.AccountDatabase(http, account), plain,
+            dev.spooteer.data.account.DeviceInfo("Android", deviceName, BuildConfig.VERSION_NAME),
         )
     }
 

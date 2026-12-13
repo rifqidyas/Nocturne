@@ -62,7 +62,7 @@ class AccountUiTest {
             http, SecureStore(ctx), plain, apiKey = "k", configured = configured,
             identityUrl = "${fake.base}/identity", tokenUrl = "${fake.base}/token",
         )
-        val sync = LibrarySync(ctx.filesDir, store, account, AccountDatabase(http, account, "${fake.base}/db"), plain, listOf(200L))
+        val sync = LibrarySync(ctx.filesDir, store, account, AccountDatabase(http, account, "${fake.base}/db"), plain, retryDelays = listOf(200L))
         sync.start(); sync.setForeground(true)
         return Setup(ctx, store, account, sync)
     }

@@ -17,3 +17,6 @@ googleWebClientId=
 # (Windows: "Lanjutkan dengan Google" in the browser)
 googleDesktopClientId=
 googleDesktopClientSecret=
+
+# Dashboard (dashboard/deploy.ps1): the only Google account that can open it.
+adminEmail=
