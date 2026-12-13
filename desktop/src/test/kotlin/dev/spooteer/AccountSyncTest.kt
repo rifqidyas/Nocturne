@@ -556,6 +556,10 @@ internal class FakeFirebase {
             }
             "PATCH" -> {
                 val values = json.parseToJsonElement(body).jsonObject
+                // Like the real rules: profile, photo and devices only next to "stamp".
+                val needsStamp = values.keys.any { k -> listOf("profile", "photo", "devices").any { k == it || k.startsWith("$it/") } }
+                val hasStamp = "stamp" in values || synchronized(lock) { at(root, segs + "stamp") } !is JsonNull
+                if (needsStamp && !hasStamp && values["stamp"] == null) return send(ex, 401, """{"error":"Permission denied"}""")
                 synchronized(lock) {
                     val t = now()
                     for ((k, v) in values) root = put(root, segs + k.split("/"), resolve(v, t))

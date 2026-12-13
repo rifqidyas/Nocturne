@@ -4,16 +4,52 @@
       "$uid": {
         ".read": "auth != null && auth.uid === $uid",
         ".write": "auth != null && auth.uid === $uid",
-        "playlists": { ".indexOn": ["u"] },
-        "liked": { ".indexOn": ["u"] },
-        "history": { ".indexOn": ["u"] },
-        "taste": { ".indexOn": ["u"] },
+        "playlists": {
+          ".indexOn": ["u"],
+          "$p": { ".validate": "newData.hasChild('id') && newData.child('id').isString() && newData.child('id').val().length <= 200" }
+        },
+        "liked": {
+          ".indexOn": ["u"],
+          "$l": { ".validate": "newData.hasChild('t')" }
+        },
+        "history": {
+          ".indexOn": ["u"],
+          "$h": { ".validate": "newData.hasChildren(['t', 'p'])" }
+        },
+        "taste": {
+          ".indexOn": ["u"],
+          "$k": { ".validate": "newData.hasChild('t')" }
+        },
+        "meta": {},
+        "stamp": {},
         "profile": {
-          "name": { ".validate": "newData.isString() && newData.val().length <= 60" }
+          ".validate": "newData.parent().child('stamp').exists()",
+          "name": { ".validate": "newData.isString() && newData.val().length <= 60" },
+          "email": { ".validate": "newData.isString() && newData.val().length <= 320" },
+          "googlePhoto": { ".validate": "newData.isString() && newData.val().length <= 2000 && newData.val().beginsWith('https://')" },
+          "nameAt": { ".validate": "newData.isNumber()" },
+          "photoAt": { ".validate": "newData.isNumber()" },
+          "at": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
         },
         "photo": {
-          "d": { ".validate": "newData.isString() && newData.val().length <= 200000" }
-        }
+          ".validate": "newData.parent().child('stamp').exists()",
+          "d": { ".validate": "newData.isString() && newData.val().length <= 300000" },
+          "at": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        },
+        "devices": {
+          ".validate": "newData.parent().child('stamp').exists()",
+          "$d": {
+            ".validate": "newData.hasChildren(['platform', 'name', 'version'])",
+            "platform": { ".validate": "newData.isString() && newData.val().length <= 20" },
+            "name": { ".validate": "newData.isString() && newData.val().length <= 100" },
+            "version": { ".validate": "newData.isString() && newData.val().length <= 20" },
+            "lastSeen": { ".validate": "newData.isNumber()" },
+            "$other": { ".validate": false }
+          }
+        },
+        "$other": { ".validate": false }
       }
     }
   }

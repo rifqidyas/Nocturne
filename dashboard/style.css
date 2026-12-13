@@ -69,6 +69,8 @@ input[type=search]:focus { outline: 2px solid var(--accent-dark); border-color: 
 .chip.android::before { background: var(--ok); }
 .chip.windows::before { background: var(--accent); }
 .chip.old { border-color: var(--warn); color: var(--warn); }
+.chip.stale { opacity: .45; }
+.mt { margin-top: 16px; }
 
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }

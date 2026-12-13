@@ -178,15 +178,18 @@ private fun LoginDialog(account: NocturneAccount, onDone: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
+    var job by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     fun attempt(block: suspend () -> Boolean) {
         if (busy) return
         busy = true; error = null; info = null
-        scope.launch {
+        job = scope.launch {
             try {
                 if (block()) onDone()
             } catch (e: AccountException) {
                 error = e.message
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 error = tr("Gagal: ${e.message ?: e::class.simpleName}", "Failed: ${e.message ?: e::class.simpleName}")
             } finally {
@@ -282,15 +285,16 @@ private fun LoginDialog(account: NocturneAccount, onDone: () -> Unit) {
                 }
                 Text(
                     tr(
-                        "Playlist dan lagu disukai di perangkat ini akan digabung ke akun Anda.",
-                        "Playlists and liked songs on this device will be merged into your account.",
+                        "Playlist, lagu disukai, dan riwayat putar di perangkat ini digabung ke akun Anda. Nama dan versi Nocturne perangkat ini juga dicatat.",
+                        "Playlists, liked songs and play history on this device are merged into your account. This device's name and Nocturne version are noted too.",
                     ),
                     style = MaterialTheme.typography.bodySmall, color = Sp.TextMuted,
                 )
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDone, enabled = !busy) { Text(tr("Tutup", "Close")) } },
+        // Also while signing in (Google on Windows waits for the browser): stops waiting.
+        dismissButton = { TextButton(onClick = { job?.cancel(); onDone() }) { Text(if (busy) tr("Batal", "Cancel") else tr("Tutup", "Close")) } },
         containerColor = Sp.CardHigh,
     )
 }

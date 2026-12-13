@@ -121,10 +121,13 @@ function avatar(u) {
   return el("div", { class: "avatar" }, u.photo ? el("img", { src: u.photo, alt: "", referrerpolicy: "no-referrer", loading: "lazy" }) : initial);
 }
 
+const STALE_MS = 30 * 86400 * 1000;
+const stale = (d) => !d.lastSeen || Date.now() - d.lastSeen > STALE_MS;
+
 function deviceChip(d, latest) {
   const platform = (d.platform || "?").toLowerCase();
   const old = latest[d.platform] && versionCmp(d.version, latest[d.platform]) < 0;
-  return el("span", { class: `chip ${platform}${old ? " old" : ""}`, title: `${d.name || ""} · terakhir aktif ${fullDate(d.lastSeen)}` },
+  return el("span", { class: `chip ${platform}${old ? " old" : ""}${stale(d) ? " stale" : ""}`, title: `${d.name || ""} · terakhir aktif ${fullDate(d.lastSeen)}${stale(d) ? " (tidak aktif 30 hari)" : ""}` },
     `${d.platform || "?"} `, el("b", {}, d.version || "?"));
 }
 
@@ -137,7 +140,8 @@ let stopListening = null;
 
 function render() {
   const all = Object.entries(data).map(([uid, u]) => summarize(uid, u || {})).sort((a, b) => b.last - a.last);
-  const devices = all.flatMap((u) => u.devices);
+  // Devices not seen for 30 days (e.g. before a reinstall) don't count as in use.
+  const devices = all.flatMap((u) => u.devices).filter((d) => !stale(d));
   const weekAgo = Date.now() - 7 * 86400 * 1000;
   const latest = {};
   for (const d of devices) if (!latest[d.platform] || versionCmp(d.version, latest[d.platform]) > 0) latest[d.platform] = d.version;
@@ -211,7 +215,7 @@ function renderDetail(u, latest) {
       u.devices.length ? el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Nama"), el("th", {}, "Platform"), el("th", {}, "Versi"), el("th", {}, "Terakhir aktif"))),
         el("tbody", {}, u.devices.map((d) => el("tr", {}, el("td", {}, d.name || "—"), el("td", {}, d.platform || "—"), el("td", {}, deviceChip(d, latest)), el("td", { title: fullDate(d.lastSeen) }, ago(d.lastSeen))))))
         : el("p", { class: "muted" }, "Belum ada perangkat yang tercatat.")),
-    el("div", { class: "grid2", style: "margin-top:16px" },
+    el("div", { class: "grid2 mt" },
       el("div", { class: "card panel" }, el("h3", {}, `Playlist (${u.playlists.length})`),
         el("div", { class: "scroll" }, u.playlists.length ? u.playlists.map((p) => el("details", { class: "playlist", "data-id": p.id, open: open.has(p.id) },
           el("summary", {}, p.art ? el("img", { class: "pl-art", src: p.art, alt: "", referrerpolicy: "no-referrer", loading: "lazy" }) : el("span", { class: "pl-art" }),
@@ -221,7 +225,7 @@ function renderDetail(u, latest) {
       el("div", { class: "card panel" }, el("h3", {}, `Lagu disukai (${u.liked.length})`),
         el("div", { class: "scroll" }, u.liked.length ? songList(u.liked) : el("p", { class: "muted" }, "Belum ada lagu yang disukai."))),
     ),
-    el("div", { class: "grid2", style: "margin-top:16px" },
+    el("div", { class: "grid2 mt" },
       el("div", { class: "card panel" }, el("h3", {}, `Riwayat putar 2 hari (${u.history.length})`),
         el("div", { class: "scroll" }, u.history.length
           ? songList(u.history.map((h) => h.t), (s, i) => clock(u.history[i].p))

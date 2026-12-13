@@ -130,3 +130,23 @@ Skrip ini menimpa aturan di tab **Rules** dengan `firebase/database.rules.json` 
 akses admin. Kalau aturan diubah lewat konsol, jalankan skrip ini lagi agar tetap sama.
 Nocturne mencatat profil dan perangkat (nama, platform, versi, terakhir aktif) paling sering
 sekali per jam. Itulah yang ditampilkan di dashboard.
+
+## Menguji dengan Firebase Emulator
+
+Untuk memastikan aturan database dan sinkronisasi bekerja persis seperti di Firebase, tanpa
+menyentuh proyek asli, jalankan:
+
+`powershell -ExecutionPolicy Bypass -File firebase\test-emulator.ps1`
+
+Skrip ini menyalakan emulator Authentication dan Realtime Database di laptop dengan aturan
+dari `firebase/database.rules.json`, lalu menjalankan `EmulatorSyncTest`: sinkron dua
+perangkat, pengguna tidak bisa membaca data orang lain, hanya admin terverifikasi yang bisa
+membaca semua data, dan setelah akun dihapus tidak ada yang tersisa.
+
+## Disarankan di konsol
+
+- **Google Cloud → APIs & Services → Credentials → kunci API (Browser key):** batasi per
+  API ke **Identity Toolkit API** dan **Token Service API**. Jangan pakai batasan Android
+  atau situs, karena versi Windows memakai kunci yang sama.
+- **Authentication → Settings → Password policy:** boleh dinaikkan, misalnya minimal 8
+  karakter.

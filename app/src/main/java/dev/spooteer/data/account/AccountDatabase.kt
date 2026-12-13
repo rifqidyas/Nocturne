@@ -36,7 +36,10 @@ class AccountDatabase(
     private suspend fun url(uid: String, path: String, query: String = "", forceRefresh: Boolean = false): String {
         val token = account.idToken(forceRefresh)
         val p = if (path.isEmpty()) "" else "/$path"
-        return "$databaseUrl/users/$uid$p.json?auth=$token$query"
+        // A base URL may carry its own query (the Firebase emulator's ?ns=…).
+        val base = databaseUrl.substringBefore('?')
+        val extra = databaseUrl.substringAfter('?', "").let { if (it.isEmpty()) "" else "&$it" }
+        return "$base/users/$uid$p.json?auth=$token$extra$query"
     }
 
     /** Runs [build] with a token; a rejected token is renewed once. */
@@ -58,9 +61,12 @@ class AccountDatabase(
         (json.parseToJsonElement(body) as? JsonObject)?.get("error")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
     }.getOrNull()
 
-    /** Nodes under [child] uploaded at or after [since] (server time); null when there are none. */
+    /**
+     * Nodes under [child] uploaded after [since] (server time; 0 = everything); null when there
+     * are none. Strictly after: the newest node this device already has isn't downloaded again.
+     */
     suspend fun changedSince(uid: String, child: String, since: Long): JsonObject? {
-        val query = if (since > 0) "&orderBy=%22u%22&startAt=$since" else ""
+        val query = if (since > 0) "&orderBy=%22u%22&startAt=${since + 1}" else ""
         val text = try {
             send { r -> Request.Builder().url(url(uid, child, query, r)).build() }
         } catch (e: DatabaseException) {
@@ -101,6 +107,8 @@ class AccountDatabase(
                         if (res.code == 401) { account.idToken(forceRefresh = true); return@withContext }
                         throw DatabaseException(errorOf(body) ?: "HTTP ${res.code}", res.code)
                     }
+                    val type = res.header("Content-Type").orEmpty()
+                    if (!type.contains("text/event-stream")) throw IOException("Not an event stream ($type)")
                     val source = res.body?.source() ?: return@withContext
                     var event = ""
                     while (true) {

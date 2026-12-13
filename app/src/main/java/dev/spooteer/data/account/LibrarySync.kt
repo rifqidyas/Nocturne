@@ -66,6 +66,8 @@ private data class SyncFile(
     /** Server times of the name / photo this device has (profile/nameAt, profile/photoAt). */
     val seenNameAt: Long = 0,
     val seenPhotoAt: Long = 0,
+    /** Last time everything was fetched (once a day, a safety net for the "since" queries). */
+    val fullAt: Long = 0,
 )
 
 /**
@@ -112,7 +114,7 @@ class LibrarySync(
     private var started = false
     private var session: Job? = null
     private var listener: Job? = null
-    private var activeUid: String? = null
+    @Volatile private var activeUid: String? = null
 
     /** Starts following the account (call once; it runs for the app's lifetime). */
     fun start() {
@@ -161,6 +163,7 @@ class LibrarySync(
             throw e
         }
         mutex.withLock { data = SyncFile(); save() }
+        storePhoto(null)
         _status.value = SyncStatus.Off
     }
 
@@ -235,8 +238,10 @@ class LibrarySync(
     private suspend fun listen(uid: String) {
         var failures = 0
         while (true) {
+            var events = 0
             try {
                 db.listen(uid) { event ->
+                    events++
                     // {"path": "/", "data": {"at": …, "by": device}}. Our own upload comes back
                     // too: nothing new to fetch then.
                     val by = runCatching {
@@ -246,7 +251,8 @@ class LibrarySync(
                     }.getOrNull()
                     if (by != deviceId) kick.trySend(Unit)
                 }
-                failures = 0
+                // Ended without a single event (not a real connection): wait longer each time.
+                if (events == 0) failures++ else failures = 0
             } catch (e: AccountException) {
                 if (account.isSessionGone(e)) return
                 failures++
@@ -280,10 +286,12 @@ class LibrarySync(
                 throw e
             }
         }
-        // 1. What other devices sent since last time.
+        // 1. What other devices sent since last time (and once a day everything, in case two
+        //    uploads landed in the same millisecond and one was skipped).
+        val full = System.currentTimeMillis() - data.fullAt > FULL_FETCH_MS
         val pulled = HashMap<String, JsonObject>()
         for (child in listOf(SyncKeys.PLAYLISTS, SyncKeys.LIKED, SyncKeys.HISTORY, SyncKeys.TASTE)) {
-            pulled[child] = db.changedSince(uid, child, data.since[child] ?: 0) ?: JsonObject(emptyMap())
+            pulled[child] = db.changedSince(uid, child, if (full) 0 else data.since[child] ?: 0) ?: JsonObject(emptyMap())
         }
         val meta = db.get(uid, SyncKeys.META) as? JsonObject
 
@@ -342,7 +350,7 @@ class LibrarySync(
             remoteLikes.values.maxOfOrNull { it.u }?.let { since[SyncKeys.LIKED] = maxOf(since[SyncKeys.LIKED] ?: 0, it) }
             remotePlays.values.maxOfOrNull { it.u }?.let { since[SyncKeys.HISTORY] = maxOf(since[SyncKeys.HISTORY] ?: 0, it) }
             remoteTaste.values.maxOfOrNull { it.u }?.let { since[SyncKeys.TASTE] = maxOf(since[SyncKeys.TASTE] ?: 0, it) }
-            data = data.copy(dirty = dirty, since = since, joined = true)
+            data = data.copy(dirty = dirty, since = since, joined = true, fullAt = if (full) System.currentTimeMillis() else data.fullAt)
             save()
         }
 
@@ -352,7 +360,11 @@ class LibrarySync(
             put("at", buildJsonObject { put(".sv", "timestamp") })
             put("by", deviceId)
         }
-        toSend.entries.chunked(200).forEach { batch ->
+        // The first sync always marks the account as in use (also with nothing to send yet):
+        // profile, photo and devices are only accepted next to it (database rules), so nothing
+        // can be written into an account deleted meanwhile on another device.
+        if (toSend.isEmpty() && data.lastSyncAt == 0L) db.update(uid, buildJsonObject { put("stamp", stamp) })
+        batches(toSend.entries.toList()).forEach { batch ->
             val body = buildJsonObject {
                 for ((path, node) in batch) put(path, node ?: kotlinx.serialization.json.JsonNull)
                 put("stamp", stamp)
@@ -368,9 +380,25 @@ class LibrarySync(
             data = data.copy(lastSyncAt = System.currentTimeMillis())
             save()
         }
-        // Not worth a failed sync: tried again next time.
+        // Not worth a failed sync: tried again next time. Only while the account is in use
+        // (deleted on another device meanwhile: nothing is put back; the rules refuse it too).
+        if (db.get(uid, "stamp") is kotlinx.serialization.json.JsonNull) return
         runCatching { syncProfile(uid) }.onFailure { if (it is CancellationException) throw it }
         reportDevice(uid)
+    }
+
+    /** Upload batches: at most 200 nodes and about 1 MB each (big playlists on a slow phone). */
+    private fun batches(nodes: List<Map.Entry<String, JsonObject?>>): List<List<Map.Entry<String, JsonObject?>>> {
+        val out = ArrayList<List<Map.Entry<String, JsonObject?>>>()
+        var cur = ArrayList<Map.Entry<String, JsonObject?>>()
+        var size = 0
+        for (e in nodes) {
+            val n = e.value?.toString()?.length ?: 8
+            if (cur.isNotEmpty() && (cur.size >= 200 || size + n > 1_000_000)) { out += cur; cur = ArrayList(); size = 0 }
+            cur += e; size += n
+        }
+        if (cur.isNotEmpty()) out += cur
+        return out
     }
 
     // ---- Profile: your name and photo ------------------------------------------------------------
@@ -379,11 +407,13 @@ class LibrarySync(
     suspend fun setName(name: String) {
         val uid = account.signedIn?.uid ?: throw AccountException(tr("Belum masuk", "Not signed in"), "SIGNED_OUT")
         val clean = NocturneAccount.checkName(name)
-        account.updateName(clean)
+        // The profile first: if this fails nothing changed anywhere.
         db.update(uid, buildJsonObject {
             put("profile/name", clean)
             put("profile/nameAt", buildJsonObject { put(".sv", "timestamp") })
         })
+        // Also on the Firebase account (the name a new sign-in starts with); here in any case.
+        runCatching { account.updateName(clean) }.onFailure { if (it is CancellationException) throw it; account.applyName(clean) }
         noteSeen(uid)
     }
 
@@ -419,7 +449,7 @@ class LibrarySync(
         if (name == null) {
             // First device with this account: the name from sign-up or Google goes into the profile.
             if (mine != null) db.update(uid, buildJsonObject {
-                put("profile/name", mine)
+                put("profile/name", mine.take(NAME_LIMIT)) // a long Google name still fits the rules
                 put("profile/nameAt", buildJsonObject { put(".sv", "timestamp") })
             })
         } else if (nameAt != data.seenNameAt) {
@@ -466,14 +496,21 @@ class LibrarySync(
             user.photoUrl?.let { put("profile/googlePhoto", it) }
             put("profile/at", sv)
             put("devices/" + SyncKeys.of(deviceId), buildJsonObject {
-                put("platform", device.platform)
-                put("name", device.name)
-                put("version", device.version)
+                put("platform", device.platform.take(20))
+                put("name", device.name.take(100))
+                put("version", device.version.take(20))
                 put("lastSeen", sv)
             })
         }
         // Not worth a failed sync: tried again next time.
-        runCatching { db.update(uid, body) }.onSuccess { reportedAt = now }
+        runCatching {
+            // Devices not seen for 90 days (a reinstall is a new device) are removed.
+            val old = (db.get(uid, "devices") as? JsonObject).orEmpty().filter { (key, d) ->
+                val seen = ((d as? JsonObject)?.get("lastSeen") as? JsonPrimitive)?.content?.toLongOrNull() ?: 0
+                key != SyncKeys.of(deviceId) && seen in 1 until now - 90L * 24 * 60 * 60 * 1000
+            }.keys
+            db.update(uid, if (old.isEmpty()) body else JsonObject(body + old.associate { "devices/$it" to kotlinx.serialization.json.JsonNull }))
+        }.onSuccess { reportedAt = now }
             .onFailure { if (it is CancellationException) throw it }
     }
 
@@ -578,6 +615,9 @@ class LibrarySync(
     companion object {
         /** Profile photos are made small (ProfilePhoto): this is far above that. */
         const val MAX_PHOTO_BYTES = 150 * 1024
+        /** The database rules take names up to this long. */
+        private const val NAME_LIMIT = 60
+        private const val FULL_FETCH_MS = 24L * 60 * 60 * 1000
         private const val K_DEVICE = "nocturne_device_id"
     }
 }
