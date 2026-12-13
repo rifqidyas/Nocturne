@@ -5,7 +5,9 @@
         ".read": "auth != null && auth.uid === $uid",
         ".write": "auth != null && auth.uid === $uid",
         "playlists": { ".indexOn": ["u"] },
-        "liked": { ".indexOn": ["u"] }
+        "liked": { ".indexOn": ["u"] },
+        "history": { ".indexOn": ["u"] },
+        "taste": { ".indexOn": ["u"] }
       }
     }
   }

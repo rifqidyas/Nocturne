@@ -60,6 +60,12 @@ function playlistsOf(u) {
 
 const likedOf = (u) => values(u.liked).filter((l) => l.t && present(l)).sort((x, y) => (y.a - x.a) || cmp(x.t.id, y.t.id)).map((l) => l.t);
 const devicesOf = (u) => values(u.devices).sort((a, b) => (b.lastSeen || 0) - (a.lastSeen || 0));
+const KEEP_MS = 2 * 86400 * 1000;
+/** Play history (2 days), newest first: same rules as SyncActivity.kt. */
+const historyOf = (u) => values(u.history).filter((h) => h.t && !h.r && Date.now() - h.p < KEEP_MS).sort((x, y) => (y.p - x.p) || cmp(x.t.id, y.t.id));
+/** Most played songs: counts of all devices added up. */
+const tasteOf = (u) => values(u.taste).filter((x) => x.t).map((x) => ({ t: x.t, n: values(x.c).reduce((a, b) => a + (b || 0), 0), l: x.l || 0 }))
+  .filter((x) => x.n > 0).sort((a, b) => (b.n - a.n) || (b.l - a.l));
 
 function lastActive(u) {
   let m = (u.profile && u.profile.at) || 0;
@@ -78,6 +84,8 @@ function summarize(uid, u) {
     devices: devicesOf(u),
     playlists,
     liked: likedOf(u),
+    history: historyOf(u),
+    taste: tasteOf(u),
     songs: playlists.reduce((n, p) => n + p.songs.length, 0),
     last: lastActive(u),
   };
@@ -139,6 +147,7 @@ function render() {
     stat("Playlist", num(all.reduce((n, u) => n + u.playlists.length, 0))),
     stat("Lagu di playlist", num(all.reduce((n, u) => n + u.songs, 0))),
     stat("Lagu disukai", num(all.reduce((n, u) => n + u.liked.length, 0))),
+    stat("Diputar 2 hari terakhir", num(all.reduce((n, u) => n + u.history.length, 0)), `${num(all.reduce((n, u) => n + u.history.filter((h) => Date.now() - h.p < 86400000).length, 0))} dalam 24 jam`),
     stat("Data tersimpan", size(new Blob([JSON.stringify(data)]).size), "dari 1 GB gratis"),
   );
 
@@ -165,13 +174,21 @@ function render() {
   $("updated").textContent = `Diperbarui ${new Date().toLocaleTimeString("id-ID")}`;
 }
 
-function songList(songs) {
+function songList(songs, right = (s) => duration(s.durationMs)) {
   return el("ol", { class: "songs" }, songs.map((s, i) => el("li", {},
     el("span", { class: "n" }, i + 1),
     s.artworkUrl ? el("img", { src: s.artworkUrl, alt: "", referrerpolicy: "no-referrer", loading: "lazy" }) : el("span", { class: "noart" }),
     el("div", { class: "t" }, el("div", {}, s.title || s.id), el("div", { class: "a" }, values(s.artists).join(", "), s.album ? ` · ${s.album}` : "")),
-    el("span", { class: "d" }, duration(s.durationMs)),
+    el("span", { class: "d" }, right(s, i)),
   )));
+}
+
+function clock(ms) {
+  const d = new Date(ms), today = new Date();
+  const time = d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === today.toDateString()) return time;
+  const y = new Date(today); y.setDate(today.getDate() - 1);
+  return (d.toDateString() === y.toDateString() ? "kemarin " : d.toLocaleDateString("id-ID", { day: "numeric", month: "short" }) + " ") + time;
 }
 
 function renderDetail(u, latest) {
@@ -200,6 +217,16 @@ function renderDetail(u, latest) {
           songList(p.songs))) : el("p", { class: "muted" }, "Belum ada playlist."))),
       el("div", { class: "card panel" }, el("h3", {}, `Lagu disukai (${u.liked.length})`),
         el("div", { class: "scroll" }, u.liked.length ? songList(u.liked) : el("p", { class: "muted" }, "Belum ada lagu yang disukai."))),
+    ),
+    el("div", { class: "grid2", style: "margin-top:16px" },
+      el("div", { class: "card panel" }, el("h3", {}, `Riwayat putar 2 hari (${u.history.length})`),
+        el("div", { class: "scroll" }, u.history.length
+          ? songList(u.history.map((h) => h.t), (s, i) => clock(u.history[i].p))
+          : el("p", { class: "muted" }, "Belum ada lagu yang diputar dalam 2 hari terakhir."))),
+      el("div", { class: "card panel" }, el("h3", {}, "Paling sering diputar"),
+        el("div", { class: "scroll" }, u.taste.length
+          ? songList(u.taste.slice(0, 50).map((x) => x.t), (s, i) => `${num(u.taste[i].n)}×`)
+          : el("p", { class: "muted" }, "Belum ada data."))),
     ),
   );
   // Refreshed data keeps where you scrolled to.

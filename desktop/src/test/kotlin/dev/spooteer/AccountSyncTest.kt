@@ -328,6 +328,32 @@ class AccountSyncTest {
         eventually("two Santai on the phone") { phone.store.state.value.playlists.count { it.name == "Santai" } == 2 }
     }
 
+    @Test fun historyAndPlayCountsFollowTheAccount() = runBlocking {
+        val (phone, laptop) = pair("riwayat@example.com")
+        val t = System.currentTimeMillis()
+        phone.store.addHistory(song("X"), t - 600_000)
+        phone.store.addHistory(song("Y"), t - 400_000)
+        laptop.store.addHistory(song("X"), t - 300_000)
+        fun hist(d: Device) = d.store.state.value.playHistory.map { it.track.id.removePrefix("yt:") }
+        fun count(d: Device, n: String) = d.store.state.value.plays["yt:$n"]?.count ?: 0
+
+        // One history on both, newest first; X played on both devices counts 2.
+        eventually("history merged") { hist(phone) == listOf("X", "Y", "X") && hist(laptop) == listOf("X", "Y", "X") }
+        eventually("counts added up") { count(phone, "X") == 2 && count(laptop, "X") == 2 && count(laptop, "Y") == 1 }
+
+        // "Hapus riwayat" on the phone empties it on the laptop too; play counts stay.
+        phone.store.clearHistory()
+        eventually("history cleared on the laptop") { hist(laptop).isEmpty() }
+        assertEquals(2, count(laptop, "X"))
+
+        // A new play after that still arrives and counts once.
+        laptop.store.addHistory(song("X"))
+        eventually("new play on the phone") { hist(phone) == listOf("X") && count(phone, "X") == 3 }
+        delay(1_500)
+        assertEquals(3, count(phone, "X"))
+        assertEquals(3, count(laptop, "X"))
+    }
+
     @Test fun wrongPasswordAndExistingEmailGiveClearMessages() = runBlocking {
         val a = Device("a")
         a.account.signUp("x@example.com", "rahasia1")

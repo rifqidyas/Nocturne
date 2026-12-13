@@ -169,8 +169,8 @@ class LibrarySync(
         // Record changes made here as they happen (also offline), then send them.
         launch {
             store.state
-                .map { it.playlists to it.liked }
-                .distinctUntilChanged { a, b -> a.first === b.first && a.second === b.second }
+                .map { listOf(it.playlists, it.liked, it.playHistory, it.plays) }
+                .distinctUntilChanged { a, b -> a.indices.all { a[it] === b[it] } }
                 .debounce(700)
                 .collect {
                     val changed = runCatching { mutex.withLock {
@@ -179,8 +179,7 @@ class LibrarySync(
                         if (activeUid != uid || !data.joined) return@withLock false
                         // The state now, not the one that triggered this: a merge may have
                         // shown other devices' changes meanwhile (those aren't changes made here).
-                        val now = store.state.value
-                        val r = SyncRecorder.record(data.lib, now.playlists, now.liked, System.currentTimeMillis())
+                        val r = recordAll(data.lib, store.state.value, System.currentTimeMillis(), joining = false)
                         if (r.changed.isEmpty()) false
                         else { data = data.copy(lib = r.library, dirty = data.dirty + r.changed); saveSoon(); true }
                     } }.getOrElse { e -> if (e is CancellationException) throw e; false }
@@ -272,7 +271,7 @@ class LibrarySync(
         }
         // 1. What other devices sent since last time.
         val pulled = HashMap<String, JsonObject>()
-        for (child in listOf(SyncKeys.PLAYLISTS, SyncKeys.LIKED)) {
+        for (child in listOf(SyncKeys.PLAYLISTS, SyncKeys.LIKED, SyncKeys.HISTORY, SyncKeys.TASTE)) {
             pulled[child] = db.changedSince(uid, child, data.since[child] ?: 0) ?: JsonObject(emptyMap())
         }
         val meta = db.get(uid, SyncKeys.META) as? JsonObject
@@ -284,6 +283,12 @@ class LibrarySync(
             runCatching { json.decodeFromJsonElement<SyncLike>(node) }.getOrNull()?.let { key to it }
         }.toMap()
         val remoteMeta = meta?.let { runCatching { json.decodeFromJsonElement<SyncMeta>(it) }.getOrNull() }
+        val remotePlays = pulled[SyncKeys.HISTORY]!!.mapNotNull { (key, node) ->
+            runCatching { json.decodeFromJsonElement<SyncPlay>(node) }.getOrNull()?.let { key to it }
+        }.toMap()
+        val remoteTaste = pulled[SyncKeys.TASTE]!!.mapNotNull { (key, node) ->
+            runCatching { json.decodeFromJsonElement<SyncTaste>(node) }.getOrNull()?.let { key to it }
+        }.toMap()
 
         mutex.withLock {
             if (activeUid != uid) return
@@ -295,7 +300,11 @@ class LibrarySync(
                 for ((key, remote) in remotePlaylists) playlists[key] = playlists[key]?.let { SyncMerge.playlist(it, remote) } ?: remote
                 val liked = HashMap(lib.liked)
                 for ((key, remote) in remoteLikes) liked[key] = liked[key]?.let { SyncMerge.like(it, remote) } ?: remote
-                SyncLibrary(playlists, liked, remoteMeta?.let { SyncMerge.meta(lib.meta, it) } ?: lib.meta)
+                val history = HashMap(lib.history)
+                for ((key, remote) in remotePlays) history[key] = history[key]?.let { SyncActivity.play(it, remote) } ?: remote
+                val taste = HashMap(lib.taste)
+                for ((key, remote) in remoteTaste) taste[key] = taste[key]?.let { SyncActivity.taste(it, remote) } ?: remote
+                SyncLibrary(playlists, liked, remoteMeta?.let { SyncMerge.meta(lib.meta, it) } ?: lib.meta, history, taste)
             }
             // What the account already has needn't be sent; what differs must be.
             val dirty = data.dirty.toMutableSet()
@@ -308,9 +317,20 @@ class LibrarySync(
                 if (SyncMerge.sameLike(data.lib.liked.getValue(key), remote)) dirty -= path else dirty += path
             }
             if (remoteMeta != null) { if (SyncMerge.sameMeta(data.lib.meta, remoteMeta)) dirty -= SyncKeys.META else dirty += SyncKeys.META }
+            for ((key, remote) in remotePlays) {
+                // A play older than the history keeps may already be gone here: then it's deleted there too.
+                val mine = data.lib.history[key]
+                if (mine != null && SyncActivity.samePlay(mine, remote)) dirty -= SyncKeys.play(key) else dirty += SyncKeys.play(key)
+            }
+            for ((key, remote) in remoteTaste) {
+                val mine = data.lib.taste[key]
+                if (mine != null && SyncActivity.sameTaste(mine, remote)) dirty -= SyncKeys.taste(key) else dirty += SyncKeys.taste(key)
+            }
             val since = data.since.toMutableMap()
             remotePlaylists.values.maxOfOrNull { it.u }?.let { since[SyncKeys.PLAYLISTS] = maxOf(since[SyncKeys.PLAYLISTS] ?: 0, it) }
             remoteLikes.values.maxOfOrNull { it.u }?.let { since[SyncKeys.LIKED] = maxOf(since[SyncKeys.LIKED] ?: 0, it) }
+            remotePlays.values.maxOfOrNull { it.u }?.let { since[SyncKeys.HISTORY] = maxOf(since[SyncKeys.HISTORY] ?: 0, it) }
+            remoteTaste.values.maxOfOrNull { it.u }?.let { since[SyncKeys.TASTE] = maxOf(since[SyncKeys.TASTE] ?: 0, it) }
             data = data.copy(dirty = dirty, since = since, joined = true)
             save()
         }
@@ -378,6 +398,8 @@ class LibrarySync(
             path == SyncKeys.META -> json.encodeToJsonElement(lib.meta)
             path.startsWith(SyncKeys.PLAYLISTS + "/") -> lib.playlists[path.substringAfter('/')]?.let { json.encodeToJsonElement(it) }
             path.startsWith(SyncKeys.LIKED + "/") -> lib.liked[path.substringAfter('/')]?.let { json.encodeToJsonElement(it) }
+            path.startsWith(SyncKeys.HISTORY + "/") -> lib.history[path.substringAfter('/')]?.let { json.encodeToJsonElement(it) }
+            path.startsWith(SyncKeys.TASTE + "/") -> lib.taste[path.substringAfter('/')]?.let { json.encodeToJsonElement(it) }
             else -> null
         } as? JsonObject ?: return null
         return JsonObject(element + ("u" to buildJsonObject { put(".sv", "timestamp") }))
@@ -391,17 +413,20 @@ class LibrarySync(
     private fun showLocally(merge: (SyncLibrary) -> SyncLibrary) {
         while (true) {
             val s = store.state.value
-            val rec = SyncRecorder.record(data.lib, s.playlists, s.liked, System.currentTimeMillis())
+            val now = System.currentTimeMillis()
+            val rec = recordAll(data.lib, s, now, joining = !data.joined)
             val merged = merge(rec.library)
             val old = s.playlists.associateBy { it.id }
             val playlists = SyncProjection.playlists(merged).map { p -> old[p.id]?.takeIf { it == p } ?: p }
+                .let { if (it == s.playlists) s.playlists else it }
             val liked = SyncProjection.liked(merged).let { if (it == s.liked) s.liked else it }
-            val same = playlists == s.playlists
+            val history = SyncActivity.history(merged, now).let { if (it == s.playHistory) s.playHistory else it }
+            val plays = SyncActivity.plays(merged, now).let { if (it == s.plays) s.plays else it }
             val ok = store.tryUpdate { cur ->
                 when {
-                    cur.playlists !== s.playlists || cur.liked !== s.liked -> null
-                    same && liked === s.liked -> cur
-                    else -> cur.copy(playlists = if (same) cur.playlists else playlists, liked = liked)
+                    cur.playlists !== s.playlists || cur.liked !== s.liked || cur.playHistory !== s.playHistory || cur.plays !== s.plays -> null
+                    playlists === s.playlists && liked === s.liked && history === s.playHistory && plays === s.plays -> cur
+                    else -> cur.copy(playlists = playlists, liked = liked, playHistory = history, plays = plays)
                 }
             }
             if (ok) {
@@ -409,6 +434,13 @@ class LibrarySync(
                 return
             }
         }
+    }
+
+    /** Everything that changed here: playlists, likes, plays and history. */
+    private fun recordAll(lib: SyncLibrary, s: dev.spooteer.data.local.LocalState, now: Long, joining: Boolean): SyncRecorder.Result {
+        val a = SyncRecorder.record(lib, s.playlists, s.liked, now)
+        val b = SyncActivity.record(a.library, s.playHistory, s.plays, now, SyncKeys.of(deviceId), joining)
+        return SyncRecorder.Result(b.library, a.changed + b.changed)
     }
 
     /**

@@ -78,6 +78,10 @@ data class SyncLibrary(
     val playlists: Map<String, SyncPlaylist> = emptyMap(),
     val liked: Map<String, SyncLike> = emptyMap(),
     val meta: SyncMeta = SyncMeta(),
+    /** Play history (SyncActivity), keyed by SyncActivity.playKey. */
+    val history: Map<String, SyncPlay> = emptyMap(),
+    /** Play counts per song (SyncActivity), keyed by SyncKeys.of(song id). */
+    val taste: Map<String, SyncTaste> = emptyMap(),
 )
 
 /** Database keys can't contain . # $ [ ] / and shouldn't look like array indices. */
@@ -95,9 +99,13 @@ object SyncKeys {
     const val PLAYLISTS = "playlists"
     const val LIKED = "liked"
     const val META = "meta"
+    const val HISTORY = "history"
+    const val TASTE = "taste"
 
     fun playlist(key: String) = "$PLAYLISTS/$key"
     fun like(key: String) = "$LIKED/$key"
+    fun play(key: String) = "$HISTORY/$key"
+    fun taste(key: String) = "$TASTE/$key"
 }
 
 /** Merging copies: commutative, associative and idempotent (same result in any order). */
@@ -156,7 +164,11 @@ object SyncMerge {
         for ((k, v) in y.playlists) playlists[k] = playlists[k]?.let { playlist(it, v) } ?: v
         val liked = HashMap(x.liked)
         for ((k, v) in y.liked) liked[k] = liked[k]?.let { like(it, v) } ?: v
-        return SyncLibrary(playlists, liked, meta(x.meta, y.meta))
+        val history = HashMap(x.history)
+        for ((k, v) in y.history) history[k] = history[k]?.let { SyncActivity.play(it, v) } ?: v
+        val taste = HashMap(x.taste)
+        for ((k, v) in y.taste) taste[k] = taste[k]?.let { SyncActivity.taste(it, v) } ?: v
+        return SyncLibrary(playlists, liked, meta(x.meta, y.meta), history, taste)
     }
 
     /** Equal apart from the upload time: nothing to send. */

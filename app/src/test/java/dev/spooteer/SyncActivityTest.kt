@@ -1,0 +1,171 @@
+package dev.spooteer
+
+import dev.spooteer.data.account.SyncActivity
+import dev.spooteer.data.account.SyncLibrary
+import dev.spooteer.data.account.SyncMerge
+import dev.spooteer.data.local.HistoryEntry
+import dev.spooteer.data.local.LocalStore
+import dev.spooteer.data.local.PlayStat
+import dev.spooteer.data.model.Track
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Play history and play counts ("Untukmu") synced between devices. */
+class SyncActivityTest {
+    private fun song(n: String, video: Boolean = false) = Track("yt:$n", "Song $n", listOf("Artist"), video = video)
+
+    private class Device(val key: String) {
+        var lib = SyncLibrary()
+        var history = emptyList<HistoryEntry>()
+        var plays = emptyMap<String, PlayStat>()
+        var joined = false
+
+        /** What LocalStore.addHistory does. */
+        fun play(t: Track, at: Long) {
+            val recent = history.firstOrNull()
+            val repeat = recent != null && recent.track.id == t.id && at - recent.playedAt < 60_000
+            if (!repeat) history = listOf(HistoryEntry(t, at)) + history
+            if (!repeat && !t.video) plays = LocalStore.countPlay(plays, t, at)
+        }
+
+        fun record(now: Long): Set<String> {
+            val r = SyncActivity.record(lib, history, plays, now, key, joining = !joined)
+            joined = true
+            lib = r.library
+            return r.changed
+        }
+
+        fun receive(other: SyncLibrary, now: Long) {
+            lib = SyncMerge.library(lib, other)
+            history = SyncActivity.history(lib, now)
+            plays = SyncActivity.plays(lib, now)
+        }
+
+        fun count(n: String) = plays["yt:$n"]?.count ?: 0
+    }
+
+    private fun sync(a: Device, b: Device, now: Long) {
+        a.record(now); b.record(now)
+        val la = a.lib; val lb = b.lib
+        a.receive(lb, now); b.receive(la, now)
+        assertEquals(a.history, b.history)
+        assertEquals(a.plays, b.plays)
+    }
+
+    private val t0 = 1_000_000_000L
+
+    @Test fun playCountsOfBothDevicesAddUp() {
+        val phone = Device("phone"); val laptop = Device("laptop")
+        repeat(3) { phone.play(song("X"), t0 + it * 120_000) }
+        repeat(2) { laptop.play(song("X"), t0 + 10_000 + it * 120_000) }
+        sync(phone, laptop, t0 + 600_000)
+        assertEquals(5, phone.count("X"))
+        // One more play on the laptop: 6 everywhere, not counted twice by later syncs.
+        laptop.play(song("X"), t0 + 700_000)
+        sync(phone, laptop, t0 + 710_000)
+        sync(phone, laptop, t0 + 720_000)
+        assertEquals(6, phone.count("X"))
+        assertEquals(6, laptop.count("X"))
+    }
+
+    @Test fun firstSignInTakesExistingCountsAsTheyAre() {
+        val phone = Device("phone")
+        repeat(4) { phone.play(song("A"), t0 + it * 120_000) }
+        phone.record(t0 + 500_000) // first sign-in: the 4 plays in its history aren't added again
+        phone.receive(SyncLibrary(), t0 + 500_000)
+        assertEquals(4, phone.count("A"))
+        assertEquals(4, phone.history.size)
+    }
+
+    @Test fun historyOfBothDevicesIsCombinedNewestFirst() {
+        val phone = Device("phone"); val laptop = Device("laptop")
+        phone.play(song("A"), t0 + 1_000)
+        laptop.play(song("B"), t0 + 2_000)
+        phone.play(song("C"), t0 + 3_000)
+        sync(phone, laptop, t0 + 10_000)
+        assertEquals(listOf("yt:C", "yt:B", "yt:A"), laptop.history.map { it.track.id })
+        // Same song on both devices: two plays, two entries (unique keys, nothing for a list to trip over).
+        phone.play(song("D"), t0 + 20_000); laptop.play(song("D"), t0 + 20_500)
+        sync(phone, laptop, t0 + 30_000)
+        assertEquals(2, phone.history.count { it.track.id == "yt:D" })
+        assertEquals(phone.history.size, phone.history.map { it.track.id to it.playedAt }.toSet().size)
+    }
+
+    @Test fun removingFromTheHistoryRemovesItEverywhere() {
+        val phone = Device("phone"); val laptop = Device("laptop")
+        phone.play(song("A"), t0 + 1_000); phone.play(song("B"), t0 + 200_000)
+        sync(phone, laptop, t0 + 300_000)
+        laptop.history = laptop.history.filterNot { it.track.id == "yt:A" } // removeHistory
+        sync(phone, laptop, t0 + 310_000)
+        assertEquals(listOf("yt:B"), phone.history.map { it.track.id })
+        // "Hapus riwayat" on the phone.
+        phone.history = emptyList()
+        sync(phone, laptop, t0 + 320_000)
+        assertTrue(laptop.history.isEmpty())
+        // Play counts stay (taste isn't the history).
+        assertEquals(1, laptop.count("A"))
+    }
+
+    @Test fun olderThanTwoDaysIsDeletedFromTheAccount() {
+        val phone = Device("phone"); val laptop = Device("laptop")
+        phone.play(song("A"), t0)
+        sync(phone, laptop, t0 + 60_000)
+        val later = t0 + LocalStore.HISTORY_KEEP_MS + 13 * 60 * 60 * 1000L
+        val changed = phone.record(later)
+        assertTrue(changed.any { it.startsWith("history/") })
+        assertTrue(phone.lib.history.isEmpty())
+        phone.receive(laptop.lib, later)
+        assertTrue(phone.history.isEmpty())
+    }
+
+    @Test fun videosAreHistoryButNotTaste() {
+        val phone = Device("phone"); val laptop = Device("laptop")
+        phone.play(song("V", video = true), t0)
+        sync(phone, laptop, t0 + 1_000)
+        assertEquals(1, laptop.history.size)
+        assertEquals(0, laptop.count("V"))
+    }
+
+    @Test fun showingTheResultRecordsNothingNew() {
+        val phone = Device("phone"); val laptop = Device("laptop")
+        repeat(5) { phone.play(song("S$it"), t0 + it * 90_000) }
+        repeat(3) { laptop.play(song("S$it"), t0 + 30_000 + it * 90_000) }
+        sync(phone, laptop, t0 + 600_000)
+        assertEquals(emptySet<String>(), phone.record(t0 + 610_000))
+        assertEquals(emptySet<String>(), laptop.record(t0 + 610_000))
+    }
+
+    @Test fun randomPlaysOnThreeDevicesAlwaysEndTheSame() {
+        repeat(300) { seed ->
+            val r = kotlin.random.Random(seed)
+            val devices = List(3) { Device("d$it") }
+            val pool = (1..15).map { song("S$it", video = it == 15) }
+            var t = t0
+            var plays = 0
+            repeat(150) {
+                t += r.nextLong(1_000, 200_000)
+                val d = devices.random(r)
+                when (r.nextInt(5)) {
+                    0 -> { val a = d; val b = devices.filter { it !== a }.random(r); a.record(t); b.record(t); val la = a.lib; a.receive(b.lib, t); b.receive(la, t) }
+                    // You remove plays you see in the history: already recorded (the app records a
+                    // play within a second, long before anyone could open the history and remove it).
+                    1 -> if (r.nextInt(4) == 0) d.history.filter { SyncActivity.playKey(it.track.id, it.playedAt) in d.lib.history }
+                        .randomOrNull(r)?.let { e -> d.history = d.history - e }
+                    else -> { val s = pool.random(r); val before = d.history.size; d.play(s, t); if (d.history.size > before && !s.video) plays++ }
+                }
+            }
+            t += 10_000
+            devices.forEach { it.record(t) }
+            repeat(2) { for (a in devices) for (b in devices) if (a !== b) a.receive(b.lib, t) }
+            for (d in devices) {
+                assertEquals("seed $seed", devices[0].history, d.history)
+                assertEquals("seed $seed", devices[0].plays, d.plays)
+                assertEquals("seed $seed: no duplicate entries", d.history.size, d.history.map { it.track.id to it.playedAt }.toSet().size)
+                assertEquals("seed $seed: stable", emptySet<String>(), d.record(t + 1_000))
+            }
+            // Every play counted exactly once, wherever it was played.
+            assertEquals("seed $seed: plays", plays, devices[0].plays.values.sumOf { it.count })
+        }
+    }
+}
