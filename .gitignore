@@ -31,3 +31,5 @@ test-fixtures/
 firebase.properties
 # Firebase CLI deploy cache
 .firebase/
+# Firebase emulator logs
+*-debug.log
