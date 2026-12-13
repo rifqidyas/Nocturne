@@ -86,10 +86,32 @@ class NocturneAccount(
             put("email", email.trim()); put("password", password); put("returnSecureToken", true)
         }))
 
-    suspend fun signUp(email: String, password: String) =
-        session(identity("accounts:signUp", buildJsonObject {
+    /** A new account with your name (shown in Nocturne and the dashboard). */
+    suspend fun signUp(email: String, password: String, name: String): AccountState.SignedIn {
+        val clean = checkName(name)
+        val user = session(identity("accounts:signUp", buildJsonObject {
             put("email", email.trim()); put("password", password); put("returnSecureToken", true)
         }))
+        // The account exists now; a failed name update only means the name is set again later.
+        runCatching { updateName(clean) }.onFailure { applyName(clean) }
+        return signedIn ?: user
+    }
+
+    /** Changes your name on the account (Firebase Authentication) and here. */
+    suspend fun updateName(name: String) {
+        val clean = checkName(name)
+        identity("accounts:update", buildJsonObject {
+            put("idToken", idToken()); put("displayName", clean); put("returnSecureToken", false)
+        })
+        applyName(clean)
+    }
+
+    /** Your name as it is on the account now (e.g. changed on another device). */
+    fun applyName(name: String?) {
+        plain.put(K_NAME, name)
+        val cur = _state.value
+        if (cur is AccountState.SignedIn && cur.name != name) _state.value = cur.copy(name = name)
+    }
 
     /** Signs in with a Google ID token (phone: Credential Manager, Windows: browser sign-in). */
     suspend fun signInWithGoogle(googleIdToken: String) =
@@ -199,6 +221,17 @@ class NocturneAccount(
         e.code in setOf("SIGNED_OUT", "TOKEN_EXPIRED", "INVALID_REFRESH_TOKEN", "USER_NOT_FOUND", "USER_DISABLED", "INVALID_ID_TOKEN")
 
     companion object {
+        const val NAME_MIN = 2
+        const val NAME_MAX = 30
+
+        /** Your name, trimmed; a clear message if it can't be used. */
+        fun checkName(name: String): String {
+            val n = name.trim().replace(Regex("\\s+"), " ")
+            if (n.length < NAME_MIN) throw AccountException(tr("Nama pengguna minimal $NAME_MIN huruf", "Name must be at least $NAME_MIN characters"), "NAME")
+            if (n.length > NAME_MAX) throw AccountException(tr("Nama pengguna maksimal $NAME_MAX huruf", "Name can be at most $NAME_MAX characters"), "NAME")
+            return n
+        }
+
         const val IDENTITY_URL = "https://identitytoolkit.googleapis.com/v1"
         const val TOKEN_URL = "https://securetoken.googleapis.com/v1/token"
         private val JSON = "application/json; charset=utf-8".toMediaType()

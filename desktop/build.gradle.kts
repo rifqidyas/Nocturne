@@ -31,6 +31,8 @@ val sharedAndroidOnly = listOf(
     "dev/spooteer/data/update/**",
     // Google sign-in: Credential Manager on the phone, the browser on Windows.
     "dev/spooteer/data/account/GoogleSignIn.kt",
+    // Choosing a profile photo: Android's photo picker / a file on Windows.
+    "dev/spooteer/ui/screens/ProfilePhotoPicker.kt",
     "dev/spooteer/data/local/PlainStore.kt",
     "dev/spooteer/data/local/SecureStore.kt",
     "dev/spooteer/ui/navigation/**",

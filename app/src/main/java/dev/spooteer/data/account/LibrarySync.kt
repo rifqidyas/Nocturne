@@ -63,6 +63,9 @@ private data class SyncFile(
     val lastSyncAt: Long = 0,
     /** This device's playlists were merged into the account once (first sign-in done). */
     val joined: Boolean = false,
+    /** Server times of the name / photo this device has (profile/nameAt, profile/photoAt). */
+    val seenNameAt: Long = 0,
+    val seenPhotoAt: Long = 0,
 )
 
 /**
@@ -96,6 +99,11 @@ class LibrarySync(
 
     private val deviceId: String by lazy { plain.get(K_DEVICE) ?: UUID.randomUUID().toString().also { plain.put(K_DEVICE, it) } }
 
+    private val photoFile = File(filesDir, "account_photo.jpg")
+    private val _photo = MutableStateFlow<ByteArray?>(null)
+    /** Your profile photo (JPEG), the same on all your devices; null = none. */
+    val photo: StateFlow<ByteArray?> = _photo.asStateFlow()
+
     private val _status = MutableStateFlow<SyncStatus>(SyncStatus.Off)
     val status: StateFlow<SyncStatus> = _status.asStateFlow()
 
@@ -112,11 +120,14 @@ class LibrarySync(
         started = true
         scope.launch {
             mutex.withLock { data = load() }
+            _photo.value = runCatching { if (photoFile.exists()) photoFile.readBytes() else null }.getOrNull()
             account.state.collect { st ->
                 val uid = (st as? AccountState.SignedIn)?.uid
                 if (uid == activeUid) return@collect
                 session?.cancel(); listener?.cancel()
                 activeUid = uid
+                // Another account (or none): this account's photo doesn't stay on the device.
+                if (uid == null || (data.uid != null && data.uid != uid)) storePhoto(null)
                 if (uid == null) { _status.value = SyncStatus.Off; return@collect }
                 activate(uid)
             }
@@ -357,8 +368,85 @@ class LibrarySync(
             data = data.copy(lastSyncAt = System.currentTimeMillis())
             save()
         }
+        // Not worth a failed sync: tried again next time.
+        runCatching { syncProfile(uid) }.onFailure { if (it is CancellationException) throw it }
         reportDevice(uid)
     }
+
+    // ---- Profile: your name and photo ------------------------------------------------------------
+
+    /** Changes your name on every device (and in the dashboard). Needs a connection. */
+    suspend fun setName(name: String) {
+        val uid = account.signedIn?.uid ?: throw AccountException(tr("Belum masuk", "Not signed in"), "SIGNED_OUT")
+        val clean = NocturneAccount.checkName(name)
+        account.updateName(clean)
+        db.update(uid, buildJsonObject {
+            put("profile/name", clean)
+            put("profile/nameAt", buildJsonObject { put(".sv", "timestamp") })
+        })
+        noteSeen(uid)
+    }
+
+    /** Sets (or with null removes) your profile photo: a small JPEG, see ProfilePhoto. Needs a connection. */
+    suspend fun setPhoto(jpeg: ByteArray?) {
+        val uid = account.signedIn?.uid ?: throw AccountException(tr("Belum masuk", "Not signed in"), "SIGNED_OUT")
+        if (jpeg != null && jpeg.size > MAX_PHOTO_BYTES) throw AccountException(tr("Foto terlalu besar", "The photo is too large"), "PHOTO")
+        val sv = buildJsonObject { put(".sv", "timestamp") }
+        db.update(uid, buildJsonObject {
+            if (jpeg == null) put("photo", kotlinx.serialization.json.JsonNull)
+            else put("photo", buildJsonObject { put("d", java.util.Base64.getEncoder().encodeToString(jpeg)); put("at", sv) })
+            put("profile/photoAt", sv)
+        })
+        storePhoto(jpeg)
+        noteSeen(uid)
+    }
+
+    /** The name / photo times now in the account: what this device already has. */
+    private suspend fun noteSeen(uid: String) {
+        val p = db.get(uid, "profile") as? JsonObject ?: return
+        mutex.withLock {
+            data = data.copy(seenNameAt = p.long("nameAt") ?: data.seenNameAt, seenPhotoAt = p.long("photoAt") ?: data.seenPhotoAt)
+            save()
+        }
+    }
+
+    /** Name or photo changed on another device: take them over. */
+    private suspend fun syncProfile(uid: String) {
+        val p = db.get(uid, "profile") as? JsonObject
+        val name = (p?.get("name") as? JsonPrimitive)?.takeIf { it.isString }?.content
+        val nameAt = p?.long("nameAt") ?: 0
+        val mine = account.signedIn?.name
+        if (name == null) {
+            // First device with this account: the name from sign-up or Google goes into the profile.
+            if (mine != null) db.update(uid, buildJsonObject {
+                put("profile/name", mine)
+                put("profile/nameAt", buildJsonObject { put(".sv", "timestamp") })
+            })
+        } else if (nameAt != data.seenNameAt) {
+            account.applyName(name)
+            mutex.withLock { data = data.copy(seenNameAt = nameAt) }
+        }
+        val photoAt = p?.long("photoAt") ?: 0
+        if (photoAt != data.seenPhotoAt) {
+            val d = ((db.get(uid, "photo") as? JsonObject)?.get("d") as? JsonPrimitive)?.content
+            storePhoto(d?.let { runCatching { java.util.Base64.getDecoder().decode(it) }.getOrNull() })
+            mutex.withLock { data = data.copy(seenPhotoAt = photoAt); save() }
+        }
+    }
+
+    private fun storePhoto(jpeg: ByteArray?) {
+        runCatching {
+            if (jpeg == null) photoFile.delete()
+            else {
+                val tmp = File(photoFile.parentFile, photoFile.name + ".tmp")
+                tmp.writeBytes(jpeg)
+                replaceFile(tmp, photoFile)
+            }
+        }
+        _photo.value = jpeg
+    }
+
+    private fun JsonObject.long(name: String): Long? = (this[name] as? JsonPrimitive)?.content?.toLongOrNull()
 
     @Volatile private var reportedAt = 0L
 
@@ -373,12 +461,10 @@ class LibrarySync(
         val user = account.signedIn ?: return
         val sv = buildJsonObject { put(".sv", "timestamp") }
         val body = buildJsonObject {
-            put("profile", buildJsonObject {
-                user.email?.let { put("email", it) }
-                user.name?.let { put("name", it) }
-                user.photoUrl?.let { put("photo", it) }
-                put("at", sv)
-            })
+            // Only these fields: the name and photo are the profile's own (setName / setPhoto).
+            user.email?.let { put("profile/email", it) }
+            user.photoUrl?.let { put("profile/googlePhoto", it) }
+            put("profile/at", sv)
             put("devices/" + SyncKeys.of(deviceId), buildJsonObject {
                 put("platform", device.platform)
                 put("name", device.name)
@@ -490,6 +576,8 @@ class LibrarySync(
     }
 
     companion object {
+        /** Profile photos are made small (ProfilePhoto): this is far above that. */
+        const val MAX_PHOTO_BYTES = 150 * 1024
         private const val K_DEVICE = "nocturne_device_id"
     }
 }

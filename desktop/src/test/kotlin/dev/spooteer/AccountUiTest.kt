@@ -13,6 +13,9 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.runComposeUiTest
 import dev.spooteer.data.account.AccountDatabase
 import dev.spooteer.data.account.AccountState
@@ -26,6 +29,9 @@ import dev.spooteer.data.model.Track
 import dev.spooteer.i18n.Lang
 import dev.spooteer.ui.screens.NocturneAccountCard
 import okhttp3.OkHttpClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -74,12 +80,28 @@ class AccountUiTest {
             override val lifecycle: androidx.lifecycle.Lifecycle get() = registry
         }
         CompositionLocalProvider(LocalContext provides s.ctx, androidx.lifecycle.compose.LocalLifecycleOwner provides owner) {
-            MaterialTheme { NocturneAccountCard(account = s.account, sync = s.sync) }
+            MaterialTheme(colorScheme = androidx.compose.material3.darkColorScheme()) {
+                androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color(0xFF0B0F17), contentColor = androidx.compose.ui.graphics.Color(0xFFE6EEF8)) {
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.padding(16.dp)) { NocturneAccountCard(account = s.account, sync = s.sync) }
+                }
+            }
         }
     }
 
     private fun ComposeUiTest.waitForText(text: String, substring: Boolean = false) =
         waitUntil(timeoutMillis = 15_000) { onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty() }
+
+    /** Saves what's on screen as a PNG next to the test results (to look at). */
+    private fun ComposeUiTest.shot(name: String) {
+        // A dialog is its own layer: the last one is what's on top.
+        val img = onAllNodes(androidx.compose.ui.test.isRoot()).onLast().captureToImage()
+        val out = File("build/test-shots").apply { mkdirs() }.resolve("$name.png")
+        val awt = java.awt.image.BufferedImage(img.width, img.height, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+        val px = IntArray(img.width * img.height)
+        img.readPixels(px)
+        awt.setRGB(0, 0, img.width, img.height, px, 0, img.width)
+        javax.imageio.ImageIO.write(awt, "png", out)
+    }
 
     private fun ComposeUiTest.type(email: String, password: String) {
         onAllNodes(hasSetTextAction())[0].performTextInput(email)
@@ -97,9 +119,24 @@ class AccountUiTest {
         onNodeWithText("Masuk ke Nocturne").assertExists()
         onNodeWithText("Belum punya akun? Daftar").performClick()
         onNodeWithText("Buat akun Nocturne").assertExists()
-        type("ui@example.com", "rahasia1")
+        // Sign-up asks for a name first.
+        onAllNodes(hasSetTextAction())[0].performTextInput("Pengguna UI")
+        onAllNodes(hasSetTextAction())[1].performTextInput("ui@example.com")
+        onAllNodes(hasSetTextAction())[2].performTextInput("rahasia1")
         onNodeWithText("Daftar").performClick()
         waitForText("ui@example.com")
+        waitForText("Pengguna UI")
+        shot("kartu-akun")
+
+        // Edit profile: rename.
+        onNodeWithText("Edit profil").performClick()
+        onNodeWithText("Ganti foto").assertExists()
+        shot("edit-profil")
+        onAllNodes(hasSetTextAction())[0].performTextClearance()
+        onAllNodes(hasSetTextAction())[0].performTextInput("Nama Baru")
+        onNodeWithText("Simpan").performClick()
+        waitForText("Nama Baru")
+        assertEquals("Nama Baru", s.account.signedIn?.name)
         waitForText("Tersinkron", substring = true)
         assert(fake.dump().contains("Santai")) { "the playlist was uploaded" }
 

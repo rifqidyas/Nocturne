@@ -7,7 +7,13 @@
         "playlists": { ".indexOn": ["u"] },
         "liked": { ".indexOn": ["u"] },
         "history": { ".indexOn": ["u"] },
-        "taste": { ".indexOn": ["u"] }
+        "taste": { ".indexOn": ["u"] },
+        "profile": {
+          "name": { ".validate": "newData.isString() && newData.val().length <= 60" }
+        },
+        "photo": {
+          "d": { ".validate": "newData.isString() && newData.val().length <= 200000" }
+        }
       }
     }
   }

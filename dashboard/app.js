@@ -80,7 +80,10 @@ function summarize(uid, u) {
     uid,
     email: (u.profile && u.profile.email) || "",
     name: (u.profile && u.profile.name) || "",
-    photo: u.profile && u.profile.photo,
+    // Your own photo from Nocturne (a small JPEG in the database), else your Google photo.
+    photo: (u.photo && typeof u.photo.d === "string" && /^[A-Za-z0-9+/=]+$/.test(u.photo.d))
+      ? `data:image/jpeg;base64,${u.photo.d}`
+      : (u.profile && (u.profile.googlePhoto || u.profile.photo)),
     devices: devicesOf(u),
     playlists,
     liked: likedOf(u),

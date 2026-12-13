@@ -117,7 +117,7 @@ class AccountSyncTest {
         ) }
 
         // Sign up on the phone, sign in on the laptop: both devices' playlists are merged.
-        phone.account.signUp("teman@example.com", "rahasia1")
+        phone.account.signUp("teman@example.com", "rahasia1", "Teman")
         phone.go()
         eventually("phone uploaded") { phone.sync.status.value is SyncStatus.Synced && fake.user(phone.account.signedIn!!.uid)?.get("stamp") != null }
         laptop.account.signIn("teman@example.com", "rahasia1")
@@ -176,7 +176,7 @@ class AccountSyncTest {
         val phone = Device("phone2")
         val laptop = Device("laptop2")
         phone.store.update { it.copy(playlists = listOf(LocalPlaylist("p1", "Santai", LocalStore.SOURCE_WAVE, listOf(song("A"))))) }
-        phone.account.signUp("hapus@example.com", "rahasia1")
+        phone.account.signUp("hapus@example.com", "rahasia1", "Teman")
         phone.go()
         laptop.account.signIn("hapus@example.com", "rahasia1")
         laptop.go()
@@ -203,7 +203,7 @@ class AccountSyncTest {
         val laptop = Device("l-$email")
         phone.store.update { it.copy(playlists = listOf(LocalPlaylist("p1", "Santai", LocalStore.SOURCE_WAVE, listOf(song("A"))))) }
         laptop.store.update { it.copy(playlists = listOf(LocalPlaylist("p2", "Kerja", LocalStore.SOURCE_WAVE, listOf(song("D"))))) }
-        phone.account.signUp(email, "rahasia1")
+        phone.account.signUp(email, "rahasia1", "Teman")
         laptop.account.signIn(email, "rahasia1")
         phone.go(); laptop.go()
         eventually("in sync") { phone.names() == setOf("Santai", "Kerja") && laptop.names() == setOf("Santai", "Kerja") }
@@ -299,7 +299,7 @@ class AccountSyncTest {
             liked = listOf(song("L2"), song("L3")),
             trackSorts = mapOf("local:pl:p9" to "TITLE"),
         ) }
-        phone.account.signUp("sama@example.com", "rahasia1")
+        phone.account.signUp("sama@example.com", "rahasia1", "Teman")
         phone.go()
         eventually("phone uploaded") { phone.sync.status.value is SyncStatus.Synced }
         laptop.account.signIn("sama@example.com", "rahasia1")
@@ -354,13 +354,69 @@ class AccountSyncTest {
         assertEquals(3, count(laptop, "X"))
     }
 
+    @Test fun nameAndPhotoAreTheSameOnEveryDevice() = runBlocking {
+        val (phone, laptop) = pair("profil@example.com")
+        // The name from sign-up is on both devices and in the account.
+        eventually("name everywhere") { laptop.account.signedIn?.name == "Teman" }
+        eventually("name in the profile") {
+            (fake.user(phone.account.signedIn!!.uid)?.get("profile") as? JsonObject)?.get("name")?.jsonPrimitive?.content == "Teman"
+        }
+
+        // Renamed and a photo set on the phone: the laptop follows.
+        val img = java.awt.image.BufferedImage(1200, 800, java.awt.image.BufferedImage.TYPE_INT_ARGB).apply {
+            createGraphics().apply { color = java.awt.Color(30, 80, 160); fillRect(0, 0, 1200, 800); color = java.awt.Color.ORANGE; fillOval(400, 200, 400, 400); dispose() }
+        }
+        val jpeg = dev.spooteer.ui.screens.ProfilePhoto.shrink(img)
+        phone.sync.setName("  Rifqi   Dyas ")
+        phone.sync.setPhoto(jpeg)
+        assertEquals("Rifqi Dyas", phone.account.signedIn?.name)
+        laptop.sync.syncNow()
+        eventually("laptop has the new name and photo") {
+            laptop.account.signedIn?.name == "Rifqi Dyas" && laptop.sync.photo.value?.contentEquals(jpeg) == true
+        }
+        val user = fake.user(phone.account.signedIn!!.uid)!!
+        assertEquals("Rifqi Dyas", user["profile"]!!.jsonObject["name"]!!.jsonPrimitive.content)
+        assertTrue(user["photo"]!!.jsonObject["d"]!!.jsonPrimitive.content.length > 100)
+        // Device reports don't overwrite the name.
+        assertEquals("profil@example.com", user["profile"]!!.jsonObject["email"]!!.jsonPrimitive.content)
+
+        // Photo removed on the laptop: gone on the phone too.
+        laptop.sync.setPhoto(null)
+        phone.sync.syncNow()
+        eventually("photo removed on the phone") { phone.sync.photo.value == null }
+        assertEquals(null, fake.user(phone.account.signedIn!!.uid)!!["photo"])
+
+        // A name that's too short is refused with a clear message.
+        val e = runCatching { phone.sync.setName(" a ") }.exceptionOrNull()
+        assertTrue(e is AccountException && e.code == "NAME")
+
+        // Signing out removes the account's photo from the device.
+        laptop.sync.setPhoto(jpeg)
+        phone.sync.syncNow()
+        eventually("photo back on the phone") { phone.sync.photo.value != null }
+        phone.account.signOut()
+        eventually("photo gone after signing out") { phone.sync.photo.value == null }
+    }
+
+    @Test fun profilePhotosAreMadeSmallAndSquare() {
+        for ((w, h) in listOf(4000 to 3000, 300 to 900, 50 to 50)) {
+            val img = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+            val r = java.util.Random(1)
+            for (x in 0 until w step 7) for (y in 0 until h step 7) img.setRGB(x, y, r.nextInt())
+            val jpeg = dev.spooteer.ui.screens.ProfilePhoto.shrink(img)
+            val back = javax.imageio.ImageIO.read(jpeg.inputStream())
+            assertEquals(256, back.width); assertEquals(256, back.height)
+            assertTrue("${jpeg.size} bytes", jpeg.size <= LibrarySync.MAX_PHOTO_BYTES)
+        }
+    }
+
     @Test fun wrongPasswordAndExistingEmailGiveClearMessages() = runBlocking {
         val a = Device("a")
-        a.account.signUp("x@example.com", "rahasia1")
+        a.account.signUp("x@example.com", "rahasia1", "Teman")
         a.account.signOut()
         val wrong = runCatching { a.account.signIn("x@example.com", "salah") }.exceptionOrNull()
         assertTrue(wrong is AccountException && wrong.code == "INVALID_LOGIN_CREDENTIALS")
-        val exists = runCatching { a.account.signUp("x@example.com", "rahasia2") }.exceptionOrNull()
+        val exists = runCatching { a.account.signUp("x@example.com", "rahasia2", "Teman") }.exceptionOrNull()
         assertTrue(exists is AccountException && exists.code == "EMAIL_EXISTS")
         assertNotNull(exists!!.message)
     }
@@ -382,7 +438,7 @@ internal class FakeFirebase {
     private val lock = Any()
     private var clock = 0L
 
-    private data class User(val uid: String, val email: String, val password: String)
+    private data class User(val uid: String, val email: String, val password: String, val name: String? = null)
     private val users = ConcurrentHashMap<String, User>() // by email
     private val refresh = ConcurrentHashMap<String, String>() // refresh token -> uid
     private val streams = CopyOnWriteArrayList<Pair<String, LinkedBlockingQueue<String>>>()
@@ -436,6 +492,7 @@ internal class FakeFirebase {
         refresh[r] = u.uid
         send(ex, 200, buildJsonObject {
             put("localId", u.uid); put("email", u.email); put("idToken", token(u.uid)); put("refreshToken", r); put("expiresIn", "3600")
+            u.name?.let { put("displayName", it) }
         }.toString())
     }
 
@@ -455,6 +512,13 @@ internal class FakeFirebase {
                 val u = users[email]
                 if (u == null || u.password != password) return error(ex, "INVALID_LOGIN_CREDENTIALS")
                 session(ex, u)
+            }
+            "accounts:update" -> {
+                val uid = uidOf(req["idToken"]?.jsonPrimitive?.content) ?: return error(ex, "INVALID_ID_TOKEN")
+                val name = req["displayName"]?.jsonPrimitive?.content
+                val u = users.values.firstOrNull { it.uid == uid } ?: return error(ex, "USER_NOT_FOUND")
+                users[u.email] = u.copy(name = name)
+                send(ex, 200, buildJsonObject { put("localId", uid); name?.let { put("displayName", it) } }.toString())
             }
             "accounts:sendOobCode" -> send(ex, 200, buildJsonObject { put("email", email ?: "") }.toString())
             "accounts:delete" -> {

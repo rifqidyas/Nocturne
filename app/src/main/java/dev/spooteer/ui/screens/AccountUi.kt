@@ -76,7 +76,9 @@ fun NocturneAccountCard(
 ) {
     val state by account.state.collectAsStateWithLifecycle()
     val status by sync.status.collectAsStateWithLifecycle()
+    val photo by sync.photo.collectAsStateWithLifecycle()
     var showLogin by remember { mutableStateOf(false) }
+    var editProfile by remember { mutableStateOf(false) }
     var confirmSignOut by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     // "2 menit lalu" stays current.
@@ -86,22 +88,18 @@ fun NocturneAccountCard(
     val user = state as? AccountState.SignedIn
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Sp.Card).padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF1E4E8C), Color(0xFF4BB8FA)))),
-                contentAlignment = Alignment.Center,
-            ) {
-                val photo = user?.photoUrl
-                if (photo != null) coil3.compose.AsyncImage(photo, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                else Icon(Icons.Default.CloudSync, null, tint = Color.White)
-            }
+            ProfileAvatar(if (user != null) photo else null, user?.photoUrl, user?.name, 48.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(tr("Akun Nocturne", "Nocturne account"), style = MaterialTheme.typography.titleSmall)
+                Text(
+                    user?.name ?: tr("Akun Nocturne", "Nocturne account"),
+                    style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     when {
                         state == AccountState.Unavailable -> tr("Belum tersedia di versi ini", "Not available in this build")
                         user == null -> tr("Sinkronkan playlist dan lagu disukai antara HP dan Windows", "Sync playlists and liked songs between phone and Windows")
-                        else -> user.name?.let { "$it · ${user.email.orEmpty()}" } ?: user.email.orEmpty()
+                        else -> user.email.orEmpty()
                     },
                     style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
@@ -110,6 +108,10 @@ fun NocturneAccountCard(
                     color = if (status is SyncStatus.Failed) MaterialTheme.colorScheme.error else Sp.TextMuted,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (user != null) {
+                Spacer(Modifier.width(10.dp))
+                OutlinedButton(onClick = { editProfile = true }, shape = CircleShape) { Text(tr("Edit profil", "Edit profile"), color = Sp.Text) }
             }
             if (state == AccountState.SignedOut) {
                 Spacer(Modifier.width(10.dp))
@@ -128,6 +130,7 @@ fun NocturneAccountCard(
     }
 
     if (showLogin) LoginDialog(account, onDone = { showLogin = false })
+    if (editProfile && user != null) EditProfileDialog(user, photo, sync, onDone = { editProfile = false })
 
     if (confirmSignOut) {
         val scope = rememberCoroutineScope()
@@ -168,6 +171,7 @@ private fun LoginDialog(account: NocturneAccount, onDone: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var signUp by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
@@ -197,6 +201,15 @@ private fun LoginDialog(account: NocturneAccount, onDone: () -> Unit) {
         title = { Text(if (signUp) tr("Buat akun Nocturne", "Create a Nocturne account") else tr("Masuk ke Nocturne", "Sign in to Nocturne")) },
         text = {
             Column {
+                if (signUp) {
+                    OutlinedTextField(
+                        name, { if (it.length <= NocturneAccount.NAME_MAX + 5) name = it; error = null }, singleLine = true, enabled = !busy,
+                        label = { Text(tr("Nama pengguna", "Name")) },
+                        supportingText = { Text(tr("Tampil di akun dan di perangkatmu", "Shown on your account and devices")) },
+                        colors = fieldColors, modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
                 OutlinedTextField(
                     email, { email = it; error = null }, singleLine = true, enabled = !busy,
                     label = { Text("Email") },
@@ -237,11 +250,11 @@ private fun LoginDialog(account: NocturneAccount, onDone: () -> Unit) {
                 Button(
                     onClick = {
                         attempt {
-                            if (signUp) account.signUp(email, password) else account.signIn(email, password)
+                            if (signUp) account.signUp(email, password, name) else account.signIn(email, password)
                             true
                         }
                     },
-                    enabled = !busy && email.isNotBlank() && password.isNotEmpty(),
+                    enabled = !busy && email.isNotBlank() && password.isNotEmpty() && (!signUp || name.isNotBlank()),
                     shape = CircleShape, modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = Sp.Accent, contentColor = Sp.OnAccent),
                 ) {
@@ -328,3 +341,96 @@ private fun DeleteAccountDialog(account: NocturneAccount, sync: LibrarySync, onD
         containerColor = Sp.CardHigh,
     )
 }
+
+/** Your photo (from Nocturne, else from Google), else your initial, else the cloud icon. */
+@Composable
+fun ProfileAvatar(photo: ByteArray?, photoUrl: String?, name: String?, size: androidx.compose.ui.unit.Dp) {
+    Box(
+        Modifier.size(size).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF1E4E8C), Color(0xFF4BB8FA)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            photo != null -> coil3.compose.AsyncImage(photo, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            photoUrl != null -> coil3.compose.AsyncImage(photoUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            !name.isNullOrBlank() -> Text(
+                name.trim().take(1).uppercase(), color = Color.White,
+                style = if (size >= 64.dp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium,
+            )
+            else -> Icon(Icons.Default.CloudSync, null, tint = Color.White)
+        }
+    }
+}
+
+/** Your name and photo, the same on all your devices and in the dashboard. */
+@Composable
+private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sync: LibrarySync, onDone: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf(user.name.orEmpty()) }
+    // null = unchanged; Removed = remove it; else the new photo.
+    var newPhoto by remember { mutableStateOf<PhotoChange?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val pick = rememberProfilePhotoPicker(onPicked = { newPhoto = PhotoChange(it); error = null }, onError = { error = it })
+    val shown = when (val c = newPhoto) { null -> photo; else -> c.jpeg }
+    val fieldColors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Sp.Accent, cursorColor = Sp.Accent, focusedLabelColor = Sp.Accent)
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDone() },
+        title = { Text(tr("Edit profil", "Edit profile")) },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                ProfileAvatar(shown, if (newPhoto == null) user.photoUrl else null, name, 96.dp)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = pick, enabled = !busy) { Text(tr("Ganti foto", "Change photo"), color = Sp.Accent) }
+                    if (shown != null) TextButton(onClick = { newPhoto = PhotoChange(null) }, enabled = !busy) {
+                        Text(tr("Hapus foto", "Remove photo"), color = MaterialTheme.colorScheme.error)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    name, { if (it.length <= NocturneAccount.NAME_MAX + 5) name = it; error = null }, singleLine = true, enabled = !busy,
+                    label = { Text(tr("Nama pengguna", "Name")) },
+                    colors = fieldColors, modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    user.email.orEmpty(), style = MaterialTheme.typography.bodySmall, color = Sp.TextMuted,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    busy = true; error = null
+                    scope.launch {
+                        try {
+                            if (name.trim() != user.name.orEmpty()) sync.setName(name)
+                            newPhoto?.let { sync.setPhoto(it.jpeg) }
+                            onDone()
+                        } catch (e: AccountException) {
+                            error = e.message
+                        } catch (e: java.io.IOException) {
+                            error = tr("Tidak ada koneksi internet. Coba lagi.", "No internet connection. Try again.")
+                        } catch (e: Exception) {
+                            error = tr("Gagal menyimpan: ${e.message ?: e::class.simpleName}", "Couldn't save: ${e.message ?: e::class.simpleName}")
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+                enabled = !busy && name.isNotBlank(),
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = Sp.Accent, contentColor = Sp.OnAccent),
+            ) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = Sp.OnAccent, strokeWidth = 2.dp)
+                else Text(tr("Simpan", "Save"))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDone, enabled = !busy) { Text(tr("Batal", "Cancel")) } },
+        containerColor = Sp.CardHigh,
+    )
+}
+
+/** A chosen photo ([jpeg]), or removing it (null). */
+private class PhotoChange(val jpeg: ByteArray?)
