@@ -28,6 +28,14 @@ button { font: inherit; cursor: pointer; }
 .brand img { width: 28px; height: 28px; border-radius: 8px; }
 .brand small { color: var(--muted); font-weight: 400; font-size: 14px; }
 .who { display: flex; align-items: center; gap: 12px; color: var(--muted); }
+.actions { display: flex; align-items: center; gap: 12px; }
+.primary.small { padding: 6px 14px; font-size: 13px; }
+.offline {
+  position: sticky; top: 53px; z-index: 2; padding: 8px 24px; text-align: center;
+  background: rgba(251, 191, 36, .14); color: var(--warn); border-bottom: 1px solid rgba(251, 191, 36, .3);
+}
+/* Installed as an app: no browser bar above, so the header needs no extra room. */
+@media (display-mode: standalone) { .top { padding-top: 10px; } }
 
 main { max-width: 1180px; margin: 0 auto; padding: 24px; }
 .center { min-height: 70vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }

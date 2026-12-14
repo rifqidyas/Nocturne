@@ -6,16 +6,25 @@
   <meta name="robots" content="noindex, nofollow">
   <title>Nocturne · Dashboard</title>
   <link rel="icon" href="logo.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#0A1220">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Nocturne Admin">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="top">
     <div class="brand"><img src="logo.png" alt=""><span>Nocturne</span><small>Dashboard</small></div>
-    <div class="who" id="who" hidden>
-      <span id="whoEmail"></span>
-      <button class="ghost" id="signOut">Keluar</button>
+    <div class="actions">
+      <button class="primary small" id="install" hidden title="Pasang dashboard sebagai aplikasi di perangkat ini">Pasang aplikasi</button>
+      <div class="who" id="who" hidden>
+        <span id="whoEmail"></span>
+        <button class="ghost" id="signOut">Keluar</button>
+      </div>
     </div>
   </header>
+  <div class="offline" id="offline" hidden>Tidak ada koneksi internet. Data akan muncul lagi begitu tersambung.</div>
 
   <main>
     <section class="center" id="loading">
