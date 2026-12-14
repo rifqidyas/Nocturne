@@ -274,35 +274,5 @@ onAuthStateChanged(auth, (user) => {
   });
 });
 
-// ---- As an installed app ------------------------------------------------------------------------
-
-// Keeps the dashboard on the device (opens fast, and opens offline): see sw.js.
-if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("sw.js").catch((e) => console.warn("service worker:", e));
-}
-
-// "Pasang aplikasi": Chrome/Edge offer installing the dashboard as its own app window.
-let installPrompt = null;
-const standalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
-window.addEventListener("beforeinstallprompt", (e) => {
-  e.preventDefault();
-  installPrompt = e;
-  $("install").hidden = standalone();
-});
-$("install").addEventListener("click", async () => {
-  if (!installPrompt) return;
-  const prompt = installPrompt;
-  installPrompt = null;
-  $("install").hidden = true;
-  await prompt.prompt();
-});
-window.addEventListener("appinstalled", () => { installPrompt = null; $("install").hidden = true; });
-
-// No connection: say so instead of loading forever.
-function showOnline() { $("offline").hidden = navigator.onLine; }
-window.addEventListener("online", showOnline);
-window.addEventListener("offline", showOnline);
-showOnline();
-
 // "2 menit lalu" stays current.
 setInterval(() => { if (!$("dash").hidden) render(); }, 60_000);

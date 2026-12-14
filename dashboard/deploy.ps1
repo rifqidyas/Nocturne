@@ -34,7 +34,7 @@ if ($admin -notmatch '^[^@''\s]+@[^@''\s]+$') { throw "firebase.properties: admi
 $out = Join-Path $root 'build\dashboard'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force $out | Out-Null
-foreach ($f in 'index.html', 'style.css', 'app.js', 'sw.js', 'manifest.webmanifest') { Copy-Item (Join-Path $PSScriptRoot $f) $out }
+foreach ($f in 'index.html', 'style.css', 'app.js', 'pwa.js', 'sw.js', 'manifest.webmanifest') { Copy-Item (Join-Path $PSScriptRoot $f) $out }
 # Icons for installing the dashboard as an app.
 Copy-Item (Join-Path $PSScriptRoot 'icons') (Join-Path $out 'icons') -Recurse
 Copy-Item (Join-Path $root 'docs\logo.png') (Join-Path $out 'logo.png')

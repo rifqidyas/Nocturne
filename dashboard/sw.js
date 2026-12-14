@@ -1,9 +1,9 @@
 // Nocturne dashboard as an installed app: the page itself (and the Firebase library it loads)
 // is kept on the device, so the app window opens fast and still opens without a connection.
 // The data itself is never stored here: it always comes live from the database.
-const CACHE = "nocturne-dashboard-v1";
+const CACHE = "nocturne-dashboard-v2";
 const SHELL = [
-  "./", "index.html", "style.css", "app.js", "config.js", "logo.png", "manifest.webmanifest",
+  "./", "index.html", "style.css", "pwa.js", "app.js", "config.js", "logo.png", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-192.png", "icons/maskable-512.png",
   "icons/apple-touch-icon.png",
 ];
@@ -43,12 +43,13 @@ self.addEventListener("fetch", (event) => {
   }
 
   // The Firebase library (same version = same file): from the device once kept.
+  // A failed first download is tried once more.
   if (req.url.startsWith(FIREBASE_SDK)) {
     event.respondWith(
       caches.match(req).then((hit) => hit || fetch(req).then((res) => {
         if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
         return res;
-      })),
+      })).catch(() => fetch(req.url, { mode: "cors", credentials: "omit" })),
     );
   }
   // Everything else (sign-in, database) goes straight to the network.
