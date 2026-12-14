@@ -205,10 +205,12 @@ private fun LoginDialog(account: NocturneAccount, onDone: () -> Unit) {
         text = {
             Column {
                 if (signUp) {
+                    val nameProblem = if (name.isBlank()) null else dev.spooteer.data.account.NameRules.problem(name)
                     OutlinedTextField(
                         name, { if (it.length <= NocturneAccount.NAME_MAX + 5) name = it; error = null }, singleLine = true, enabled = !busy,
                         label = { Text(tr("Nama pengguna", "Name")) },
-                        supportingText = { Text(tr("Tampil di akun dan di perangkatmu", "Shown on your account and devices")) },
+                        isError = nameProblem != null,
+                        supportingText = { Text(nameProblem ?: tr("2–30 karakter: huruf, angka, spasi, . _ - '", "2–30 characters: letters, numbers, spaces, . _ - '")) },
                         colors = fieldColors, modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(8.dp))
@@ -257,7 +259,8 @@ private fun LoginDialog(account: NocturneAccount, onDone: () -> Unit) {
                             true
                         }
                     },
-                    enabled = !busy && email.isNotBlank() && password.isNotEmpty() && (!signUp || name.isNotBlank()),
+                    enabled = !busy && email.isNotBlank() && password.isNotEmpty() &&
+                        (!signUp || (name.isNotBlank() && dev.spooteer.data.account.NameRules.problem(name) == null)),
                     shape = CircleShape, modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.buttonColors(containerColor = Sp.Accent, contentColor = Sp.OnAccent),
                 ) {
@@ -391,9 +394,14 @@ private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sy
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+                // Only a changed name is checked: a name from Google or from before these rules stays as it is.
+                val changed = dev.spooteer.data.account.NameRules.clean(name) != user.name.orEmpty()
+                val nameProblem = if (changed && name.isNotBlank()) dev.spooteer.data.account.NameRules.problem(name) else null
                 OutlinedTextField(
                     name, { if (it.length <= NocturneAccount.NAME_MAX + 5) name = it; error = null }, singleLine = true, enabled = !busy,
                     label = { Text(tr("Nama pengguna", "Name")) },
+                    isError = nameProblem != null,
+                    supportingText = if (changed) ({ Text(nameProblem ?: tr("2–30 karakter: huruf, angka, spasi, . _ - '", "2–30 characters: letters, numbers, spaces, . _ - '")) }) else null,
                     colors = fieldColors, modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
@@ -409,11 +417,14 @@ private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sy
                     busy = true; error = null
                     scope.launch {
                         try {
-                            if (name.trim() != user.name.orEmpty()) sync.setName(name)
+                            if (dev.spooteer.data.account.NameRules.clean(name) != user.name.orEmpty()) sync.setName(name)
                             newPhoto?.let { sync.setPhoto(it.jpeg) }
                             onDone()
                         } catch (e: AccountException) {
                             error = e.message
+                        } catch (e: dev.spooteer.data.account.DatabaseException) {
+                            // The server answered but refused (not a connection problem).
+                            error = tr("Server menolak perubahan ini. Coba lagi sebentar lagi.", "The server refused this change. Try again in a moment.")
                         } catch (e: java.io.IOException) {
                             error = tr("Tidak ada koneksi internet. Coba lagi.", "No internet connection. Try again.")
                         } catch (e: Exception) {
@@ -423,7 +434,8 @@ private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sy
                         }
                     }
                 },
-                enabled = !busy && name.isNotBlank(),
+                enabled = !busy && name.isNotBlank() &&
+                    (dev.spooteer.data.account.NameRules.clean(name) == user.name.orEmpty() || dev.spooteer.data.account.NameRules.problem(name) == null),
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = Sp.Accent, contentColor = Sp.OnAccent),
             ) {

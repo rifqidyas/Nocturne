@@ -97,7 +97,7 @@ class LibrarySync(
     )
     private val mutex = Mutex()
     /** Read from disk when syncing starts (not on the thread that creates this). */
-    private var data = SyncFile()
+    @Volatile private var data = SyncFile()
 
     private val deviceId: String by lazy { plain.get(K_DEVICE) ?: UUID.randomUUID().toString().also { plain.put(K_DEVICE, it) } }
 
@@ -403,10 +403,29 @@ class LibrarySync(
 
     // ---- Profile: your name and photo ------------------------------------------------------------
 
+    /**
+     * The account's first sync creates its data on the server; until then the database refuses the
+     * profile (so a deleted account can't be brought back by a late write). Right after signing up
+     * that takes a second or two: wait for it instead of failing.
+     */
+    private suspend fun awaitFirstSync(uid: String) {
+        if (data.uid == uid && data.lastSyncAt > 0) return
+        syncNow()
+        val done = withTimeoutOrNull(FIRST_SYNC_WAIT_MS) {
+            while (!(data.uid == uid && data.lastSyncAt > 0)) delay(200)
+            true
+        }
+        if (done == null) throw AccountException(
+            tr("Akun masih disiapkan. Periksa koneksi lalu coba lagi sebentar lagi.", "Your account is still being set up. Check your connection and try again in a moment."),
+            "NOT_READY",
+        )
+    }
+
     /** Changes your name on every device (and in the dashboard). Needs a connection. */
     suspend fun setName(name: String) {
         val uid = account.signedIn?.uid ?: throw AccountException(tr("Belum masuk", "Not signed in"), "SIGNED_OUT")
         val clean = NocturneAccount.checkName(name)
+        awaitFirstSync(uid)
         // The profile first: if this fails nothing changed anywhere.
         db.update(uid, buildJsonObject {
             put("profile/name", clean)
@@ -421,6 +440,7 @@ class LibrarySync(
     suspend fun setPhoto(jpeg: ByteArray?) {
         val uid = account.signedIn?.uid ?: throw AccountException(tr("Belum masuk", "Not signed in"), "SIGNED_OUT")
         if (jpeg != null && jpeg.size > MAX_PHOTO_BYTES) throw AccountException(tr("Foto terlalu besar", "The photo is too large"), "PHOTO")
+        awaitFirstSync(uid)
         val sv = buildJsonObject { put(".sv", "timestamp") }
         db.update(uid, buildJsonObject {
             if (jpeg == null) put("photo", kotlinx.serialization.json.JsonNull)
@@ -615,6 +635,8 @@ class LibrarySync(
     companion object {
         /** Profile photos are made small (ProfilePhoto): this is far above that. */
         const val MAX_PHOTO_BYTES = 150 * 1024
+        /** How long a profile change right after signing up waits for the first sync. */
+        const val FIRST_SYNC_WAIT_MS = 20_000L
         /** The database rules take names up to this long. */
         private const val NAME_LIMIT = 60
         private const val FULL_FETCH_MS = 24L * 60 * 60 * 1000

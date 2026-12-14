@@ -177,7 +177,7 @@ class EmulatorSyncTest {
 
         // Same email as the admin, not verified (anyone could sign up with it): no access.
         val admin = Device("admin")
-        admin.account.signUp(ADMIN, "rahasia1", "Admin")
+        admin.account.signUp(ADMIN, "rahasia1", "Pemilik Dasbor")
         assertEquals("unverified admin email", 401, get("users", admin.account.idToken(forceRefresh = true)))
 
         // Verified (as with Google sign-in): reads everyone.

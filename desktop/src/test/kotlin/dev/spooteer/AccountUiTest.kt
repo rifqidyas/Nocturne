@@ -10,6 +10,8 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -135,8 +137,9 @@ class AccountUiTest {
         onAllNodes(hasSetTextAction())[0].performTextClearance()
         onAllNodes(hasSetTextAction())[0].performTextInput("Nama Baru")
         onNodeWithText("Simpan").performClick()
+        // The field shows the new name at once; wait for the save itself.
+        waitUntil(timeoutMillis = 15_000) { s.account.signedIn?.name == "Nama Baru" }
         waitForText("Nama Baru")
-        assertEquals("Nama Baru", s.account.signedIn?.name)
         waitForText("Tersinkron", substring = true)
         assert(fake.dump().contains("Santai")) { "the playlist was uploaded" }
 
@@ -172,6 +175,27 @@ class AccountUiTest {
         onAllNodes(hasSetTextAction())[0].performTextInput("lupa@example.com")
         onNodeWithText("Lupa password?").performClick()
         waitForText("Link untuk mengganti password sudah dikirim ke lupa@example.com")
+    }
+
+    @Test fun nameRulesShowWhileTypingAndBlockSignUp() = runComposeUiTest {
+        val s = setup()
+        show(s)
+        onNodeWithText("Masuk").performClick()
+        onNodeWithText("Belum punya akun? Daftar").performClick()
+        onAllNodes(hasSetTextAction())[1].performTextInput("aturan@example.com")
+        onAllNodes(hasSetTextAction())[2].performTextInput("rahasia1")
+        // A name that breaks a rule: the reason shows under the field and Daftar stays off.
+        onAllNodes(hasSetTextAction())[0].performTextInput("Admin")
+        waitForText("mirip nama resmi", substring = true)
+        shot("nama-ditolak")
+        onAllNodes(hasText("Daftar") and androidx.compose.ui.test.hasClickAction()).onLast().assertIsNotEnabled()
+        // Fixed: the hint is back and Daftar works.
+        onAllNodes(hasSetTextAction())[0].performTextClearance()
+        onAllNodes(hasSetTextAction())[0].performTextInput("Rifqi D.")
+        waitForText("2–30 karakter", substring = true)
+        onAllNodes(hasText("Daftar") and androidx.compose.ui.test.hasClickAction()).onLast().assertIsEnabled()
+        // (Not signing up here: an account left syncing would disturb the next test's fake server.)
+        assertEquals("Rifqi D.", NocturneAccount.checkName("  Rifqi   D. "))
     }
 
     @Test fun withoutAFirebaseProjectTheCardJustSaysSo() = runComposeUiTest {

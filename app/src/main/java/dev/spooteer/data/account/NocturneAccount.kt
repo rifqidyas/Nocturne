@@ -221,15 +221,13 @@ class NocturneAccount(
         e.code in setOf("SIGNED_OUT", "TOKEN_EXPIRED", "INVALID_REFRESH_TOKEN", "USER_NOT_FOUND", "USER_DISABLED", "INVALID_ID_TOKEN")
 
     companion object {
-        const val NAME_MIN = 2
-        const val NAME_MAX = 30
+        const val NAME_MIN = NameRules.MIN
+        const val NAME_MAX = NameRules.MAX
 
-        /** Your name, trimmed; a clear message if it can't be used. */
+        /** Your name, tidied; a clear message if it breaks a rule (see [NameRules]). */
         fun checkName(name: String): String {
-            val n = name.trim().replace(Regex("\\s+"), " ")
-            if (n.length < NAME_MIN) throw AccountException(tr("Nama pengguna minimal $NAME_MIN huruf", "Name must be at least $NAME_MIN characters"), "NAME")
-            if (n.length > NAME_MAX) throw AccountException(tr("Nama pengguna maksimal $NAME_MAX huruf", "Name can be at most $NAME_MAX characters"), "NAME")
-            return n
+            NameRules.problem(name)?.let { throw AccountException(it, "NAME") }
+            return NameRules.clean(name)
         }
 
         const val IDENTITY_URL = "https://identitytoolkit.googleapis.com/v1"
