@@ -16,6 +16,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.runComposeUiTest
@@ -194,8 +196,32 @@ class AccountUiTest {
         onAllNodes(hasSetTextAction())[0].performTextInput("Rifqi D.")
         waitForText("2–30 karakter", substring = true)
         onAllNodes(hasText("Daftar") and androidx.compose.ui.test.hasClickAction()).onLast().assertIsEnabled()
-        // (Not signing up here: an account left syncing would disturb the next test's fake server.)
+        // (Signing up itself is covered by signUpSyncSignOutAndWrongPassword.)
         assertEquals("Rifqi D.", NocturneAccount.checkName("  Rifqi   D. "))
+    }
+
+    @Test fun editProfileKeepsAnOldNameThatBreaksTheRules() = runComposeUiTest {
+        val s = setup()
+        kotlinx.coroutines.runBlocking { s.account.signUp("lama@example.com", "rahasia1", "Pengguna Lama") }
+        // A name from Google (or from before the rules): too long and with an emoji.
+        val google = "Rifqi Dyas Pratama Nugraha Putra Wijaya 🎵"
+        s.account.applyName(google)
+        show(s)
+        waitForText(google)
+        onNodeWithText("Edit profil").performClick()
+        // Not edited: no rule message, and Simpan works (e.g. to change only the photo).
+        assertEquals(0, onAllNodesWithText("Nama maksimal", substring = true).fetchSemanticsNodes().size)
+        onNodeWithText("Simpan").assertIsEnabled()
+        // Shortening it by deleting works, even though it's longer than the typing limit.
+        onAllNodes(hasSetTextAction())[0].performTextReplacement(google.dropLast(3))
+        onAllNodes(hasSetTextAction())[0].assert(hasText(google.dropLast(3)))
+        // Now it was edited, so the rules apply: still too long.
+        waitForText("Nama maksimal 30", substring = true)
+        onNodeWithText("Simpan").assertIsNotEnabled()
+        onAllNodes(hasSetTextAction())[0].performTextReplacement("Rifqi Dyas")
+        onNodeWithText("Simpan").assertIsEnabled().performClick()
+        waitUntil(timeoutMillis = 15_000) { s.account.signedIn?.name == "Rifqi Dyas" }
+        kotlinx.coroutines.runBlocking { s.account.signOut() }
     }
 
     @Test fun withoutAFirebaseProjectTheCardJustSaysSo() = runComposeUiTest {

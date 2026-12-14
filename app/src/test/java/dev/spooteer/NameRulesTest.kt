@@ -62,12 +62,11 @@ class NameRulesTest {
         ok("Kip. Dyas")
     }
 
-    @Test fun `no long runs of one letter`() {
-        ok("Riizky")
-        ok("Zzz")
-        refused("Riiiizky", "3 kali")
-        refused("Kipaaaa", "3 kali")
-        refused("AAAa", "3 kali")
+    @Test fun `repeated letters are fine`() {
+        ok("Riiiizky")
+        ok("Zzzzz")
+        ok("Kipaaaaaa")
+        ok("Kip 10000")
     }
 
     @Test fun `no links`() {
@@ -87,6 +86,62 @@ class NameRulesTest {
             "Ngentot", "Jancok Rek", "asu").forEach { refused(it, "tidak pantas") }
         // Ordinary words with a short rude word inside stay fine.
         listOf("Mashita", "Cocok Tanam", "Asuka", "Pelangi", "Scunthorpe").forEach(::ok)
+    }
+
+    // ---- Found in the audit ------------------------------------------------------------------------
+
+    @Test fun `phone keyboard apostrophes and dashes are the plain ones`() {
+        // iPhone/Android keyboards type ’ and –: "O’Neil" must not be refused.
+        assertEquals("O'Neil", NameRules.clean("O\u2019Neil"))
+        ok("O\u2019Neil")
+        assertEquals("Jean-Luc", NameRules.clean("Jean\u2013Luc"))
+        ok("Jean\u2013Luc")
+    }
+
+    @Test fun `any kind of space is a plain space`() {
+        assertEquals("Rifqi Dyas", NameRules.clean("Rifqi\u00A0Dyas"))   // no-break space (pasted names)
+        assertEquals("Rifqi Dyas", NameRules.clean("Rifqi\u3000Dyas"))   // Japanese keyboard space
+        assertEquals("Rifqi Dyas", NameRules.clean("\u202FRifqi Dyas\u2007"))
+        ok("Rifqi\u00A0Dyas")
+    }
+
+    @Test fun `fancy fonts and full-width letters are plain letters`() {
+        assertEquals("Kip", NameRules.clean("\uFF2B\uFF49\uFF50"))          // full-width Ｋｉｐ
+        assertEquals("Kip", NameRules.clean("\uD835\uDC0A\uD835\uDC22\uD835\uDC29")) // bold 𝐊𝐢𝐩
+        ok("\uFF2B\uFF49\uFF50")
+        // ...so they can't slip past the other rules.
+        refused("\uFF21\uFF44\uFF4D\uFF49\uFF4E", "resmi")               // Ａｄｍｉｎ
+        refused("\uD835\uDC00\uD835\uDC1D\uD835\uDC26\uD835\uDC22\uD835\uDC27", "resmi") // 𝐀𝐝𝐦𝐢𝐧
+    }
+
+    @Test fun `look-alike letters from other alphabets are caught`() {
+        refused("\u0410dmin", "resmi")          // Cyrillic А
+        refused("N\u043Ecturne", "resmi")       // Cyrillic о
+        refused("k\u043Entol", "tidak pantas")  // Cyrillic о
+        // Real Russian and Greek names stay fine.
+        ok("Анна Каренина")
+        ok("Νίκος")
+    }
+
+    @Test fun `stacked accent marks are refused`() {
+        ok("Nguyễn")      // Vietnamese, two marks on one letter
+        ok("नमस्ते")
+        ok("ภาษาไทย")
+        refused("Ki" + "\u0301\u0302\u0303\u0304\u0305" + "p", "bertumpuk")   // "Zalgo" text
+        refused("A\u20DD", "hanya boleh")     // enclosing circle mark
+    }
+
+    @Test fun `ordinary names with doubled letters are not mistaken for rude words`() {
+        ok("Teemu Pukki")
+        ok("Cok Gede")     // Balinese title
+        ok("Babbi")
+        refused("Puki", "tidak pantas")
+        refused("Fuuuuck", "tidak pantas")
+        refused("Adddmin", "resmi")
+    }
+
+    @Test fun `checkName saves the cleaned name`() {
+        assertEquals("O'Neil", NocturneAccount.checkName(" O\u2019Neil "))
     }
 
     @Test fun `checkName refuses with a clear message`() {

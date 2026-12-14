@@ -18,9 +18,20 @@ object NameRules {
     /** Marks allowed between words: "Rifqi D.", "dj_kip", "Jean-Luc", "O'Neil". */
     private const val MARKS = "._-'"
 
-    /** Trimmed, single spaces, letters in one form (é typed two ways is the same é). */
+    /** Accent marks stacked on one letter: real scripts need 1–3, "Zalgo" text uses dozens. */
+    private const val MAX_STACKED_MARKS = 3
+
+    /**
+     * The name as it is saved: one form for every letter (é typed two ways, full-width "Ａ", or
+     * "𝐀" from a fancy-font keyboard all become plain letters), the phone keyboard's ’ and – as
+     * ' and -, any kind of space as one plain space, trimmed.
+     */
     fun clean(name: String): String =
-        Normalizer.normalize(name, Normalizer.Form.NFC).trim().replace(Regex("\\s+"), " ")
+        Normalizer.normalize(name, Normalizer.Form.NFKC)
+            .replace(Regex("[‘’‛ʼ`´]"), "'")
+            .replace(Regex("[‐‑‒–—−]"), "-")
+            .replace(Regex("[\\s   　]+"), " ")
+            .trim()
 
     /** What's wrong with [name] (as typed), or null when it can be used. */
     fun problem(name: String): String? {
@@ -33,13 +44,13 @@ object NameRules {
             return tr("Nama hanya boleh berisi huruf, angka, spasi, dan tanda . _ - '",
                 "Names can only have letters, numbers, spaces and . _ - '")
         }
+        if (stackedMarks(points) > MAX_STACKED_MARKS) {
+            return tr("Terlalu banyak tanda aksen bertumpuk pada satu huruf", "Too many accent marks stacked on one letter")
+        }
         if (points.none { Character.isLetter(it) }) return tr("Nama harus berisi huruf", "Names need at least one letter")
-        if (!Character.isLetterOrDigit(n.codePointAt(0))) return tr("Nama harus diawali huruf atau angka", "Names must start with a letter or number")
+        if (!Character.isLetterOrDigit(points[0])) return tr("Nama harus diawali huruf atau angka", "Names must start with a letter or number")
         if (Regex("[${Regex.escape(MARKS)}]{2}").containsMatchIn(n)) {
             return tr("Tanda . _ - ' tidak boleh berurutan", "The marks . _ - ' can't be next to each other")
-        }
-        if (Regex("""(\S)\1{3}""", RegexOption.IGNORE_CASE).containsMatchIn(n)) {
-            return tr("Huruf yang sama paling banyak 3 kali berturut-turut", "The same letter can appear at most 3 times in a row")
         }
         if (looksLikeLink(n)) return tr("Nama tidak boleh berisi link atau alamat web", "Names can't contain links or web addresses")
         if (pretendsOfficial(n)) return tr("Nama ini mirip nama resmi Nocturne, pilih nama lain", "This looks like an official Nocturne name, choose another")
@@ -54,26 +65,54 @@ object NameRules {
         return out
     }
 
-    private fun allowed(cp: Int): Boolean {
-        if (Character.isLetterOrDigit(cp) || cp == ' '.code || MARKS.indexOf(cp.toChar()) >= 0 && cp < 0x80) return true
-        // Accents and vowel signs of scripts like Hindi or Thai.
+    private fun isMark(cp: Int): Boolean {
         val type = Character.getType(cp)
-        return type == Character.NON_SPACING_MARK.toInt() || type == Character.COMBINING_SPACING_MARK.toInt()
+        return type == Character.NON_SPACING_MARK.toInt() || type == Character.COMBINING_SPACING_MARK.toInt() ||
+            type == Character.ENCLOSING_MARK.toInt()
+    }
+
+    private fun allowed(cp: Int): Boolean =
+        Character.isLetterOrDigit(cp) || cp == ' '.code || (cp < 0x80 && MARKS.indexOf(cp.toChar()) >= 0) ||
+            // Accents and vowel signs of scripts like Hindi or Thai (not enclosing circles).
+            (isMark(cp) && Character.getType(cp) != Character.ENCLOSING_MARK.toInt())
+
+    /** The most accent marks in a row. */
+    private fun stackedMarks(points: List<Int>): Int {
+        var most = 0
+        var run = 0
+        for (cp in points) { run = if (isMark(cp)) run + 1 else 0; if (run > most) most = run }
+        return most
     }
 
     private val LINK = Regex("""(^|[^a-z])(www|https?)([^a-z]|$)|\.(com|net|org|id|io|co|me|xyz|gg|tv|app|link|site|online|info|biz|ly)($|[^a-z])""", RegexOption.IGNORE_CASE)
     private fun looksLikeLink(n: String) = LINK.containsMatchIn(n)
 
-    /** Lower case, look-alike digits as letters ("4dm1n" is "admin"). */
-    private fun plain(s: String): String = s.lowercase().map {
-        when (it) { '0' -> 'o'; '1' -> 'i'; '3' -> 'e'; '4' -> 'a'; '5' -> 's'; '7' -> 't'; else -> it }
-    }.joinToString("")
+    /**
+     * Lower case, with look-alikes as Latin letters: digits ("4dm1n") and Cyrillic/Greek letters
+     * that look the same ("Аdmin" with a Cyrillic А). Only for the checks below, never saved.
+     */
+    private fun plain(s: String): String = buildString {
+        for (c in s.lowercase()) append(LOOK_ALIKE[c] ?: c)
+    }
+
+    private val LOOK_ALIKE: Map<Char, Char> = mapOf(
+        '0' to 'o', '1' to 'i', '3' to 'e', '4' to 'a', '5' to 's', '7' to 't',
+        // Cyrillic
+        'а' to 'a', 'в' to 'b', 'е' to 'e', 'ё' to 'e', 'і' to 'i', 'ї' to 'i', 'ј' to 'j', 'к' to 'k', 'м' to 'm', 'н' to 'h',
+        'о' to 'o', 'р' to 'p', 'с' to 'c', 'т' to 't', 'у' to 'y', 'х' to 'x', 'ѕ' to 's', 'ԁ' to 'd', 'ո' to 'n',
+        // Greek
+        'α' to 'a', 'β' to 'b', 'ε' to 'e', 'ι' to 'i', 'κ' to 'k', 'ν' to 'v', 'ο' to 'o', 'ρ' to 'p', 'τ' to 't',
+        'υ' to 'u', 'χ' to 'x', 'μ' to 'm',
+    )
 
     /** Words of the name, plain, without marks. */
     private fun words(n: String) = plain(n).split(Regex("[\\s._'-]+")).filter { it.isNotEmpty() }
 
-    /** "fuuuck" -> "fuck": letters typed more than once in a row count once. */
-    private fun squeeze(s: String) = s.replace(Regex("(.)\\1+"), "$1")
+    /** "fuuuck" -> "fuck": a letter typed 3+ times in a row counts once (doubles stay: "Pukki"). */
+    private fun squeezeRuns(s: String) = s.replace(Regex("(.)\\1{2,}"), "$1")
+
+    /** Every repeat counts once: for long words that ordinary names don't contain. */
+    private fun squeezeAll(s: String) = s.replace(Regex("(.)\\1+"), "$1")
 
     private val OFFICIAL_WORDS = setOf(
         "admin", "administrator", "moderator", "mod", "support", "official", "resmi", "staff", "system", "sistem",
@@ -81,17 +120,17 @@ object NameRules {
     )
 
     private fun pretendsOfficial(n: String): Boolean {
-        val joined = squeeze(plain(n).filter { it.isLetterOrDigit() })
+        val joined = squeezeAll(plain(n).filter { it.isLetterOrDigit() })
         if ("nocturne" in joined) return true
-        val w = words(n)
+        val w = words(n).map(::squeezeRuns)
         // "Admin", "Tim Support", "Official" — but "Badminton" or "Modern" are fine.
         return w.any { it in OFFICIAL_WORDS } || w.joinToString("") in setOf("customerservice", "teamsupport", "timsupport")
     }
 
-    /** Whole words only: short words hide inside ordinary names ("Mashita", "Cocok"). */
+    /** Whole words only: short words hide inside ordinary names ("Mashita", "Cocok", "Asuka"). */
     private val RUDE_WORDS = setOf(
         // Indonesian / Javanese
-        "kontol", "memek", "ngentot", "entot", "ngewe", "bangsat", "bajingan", "jancok", "jancuk", "cok", "pepek", "peler",
+        "kontol", "memek", "ngentot", "entot", "ngewe", "bangsat", "bajingan", "jancok", "jancuk", "pepek", "peler",
         "jembut", "pantek", "puki", "lonte", "pelacur", "perek", "sundal", "goblok", "tolol", "asu", "babi", "anjing",
         "bokep", "titit", "pukimak", "kampang",
         // English
@@ -99,17 +138,16 @@ object NameRules {
         "nigger", "nigga", "faggot", "retard", "rape", "rapist",
     )
 
-    /** Long enough to look for anywhere in the name ("xXkontolXx"). */
+    /** Long enough to look for anywhere in the name ("xXkontolXx", "k o n t o l"). */
     private val RUDE_ANYWHERE = listOf(
         "kontol", "ngentot", "memek", "jancok", "jancuk", "bangsat", "bajingan", "pukimak", "fuck", "nigger", "nigga",
         "faggot", "asshole", "bitch", "lonte", "bokep",
     )
 
     private fun rude(n: String): Boolean {
-        val w = words(n)
-        if (w.any { it in RUDE_WORDS || squeeze(it) in RUDE_WORDS }) return true
+        if (words(n).any { it in RUDE_WORDS || squeezeRuns(it) in RUDE_WORDS }) return true
         val joined = plain(n).filter { it.isLetter() }
-        val squeezed = squeeze(joined)
-        return RUDE_ANYWHERE.any { it in joined || squeeze(it) in squeezed }
+        val squeezed = squeezeAll(joined)
+        return RUDE_ANYWHERE.any { it in joined || squeezeAll(it) in squeezed }
     }
 }

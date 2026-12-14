@@ -207,7 +207,7 @@ private fun LoginDialog(account: NocturneAccount, onDone: () -> Unit) {
                 if (signUp) {
                     val nameProblem = if (name.isBlank()) null else dev.spooteer.data.account.NameRules.problem(name)
                     OutlinedTextField(
-                        name, { if (it.length <= NocturneAccount.NAME_MAX + 5) name = it; error = null }, singleLine = true, enabled = !busy,
+                        name, { if (it.length <= NocturneAccount.NAME_MAX + 5 || it.length < name.length) name = it; error = null }, singleLine = true, enabled = !busy,
                         label = { Text(tr("Nama pengguna", "Name")) },
                         isError = nameProblem != null,
                         supportingText = { Text(nameProblem ?: tr("2–30 karakter: huruf, angka, spasi, . _ - '", "2–30 characters: letters, numbers, spaces, . _ - '")) },
@@ -373,6 +373,9 @@ fun ProfileAvatar(photo: ByteArray?, photoUrl: String?, name: String?, size: and
 private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sync: LibrarySync, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(user.name.orEmpty()) }
+    // The name was really edited (not only spaces): only then the rules apply and it's saved. A name
+    // from Google, or one set before the rules, stays as it is when you only change the photo.
+    fun nameChanged() = name != user.name.orEmpty() && dev.spooteer.data.account.NameRules.clean(name) != user.name.orEmpty()
     // null = unchanged; Removed = remove it; else the new photo.
     var newPhoto by remember { mutableStateOf<PhotoChange?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -395,10 +398,10 @@ private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sy
                 }
                 Spacer(Modifier.height(8.dp))
                 // Only a changed name is checked: a name from Google or from before these rules stays as it is.
-                val changed = dev.spooteer.data.account.NameRules.clean(name) != user.name.orEmpty()
+                val changed = nameChanged()
                 val nameProblem = if (changed && name.isNotBlank()) dev.spooteer.data.account.NameRules.problem(name) else null
                 OutlinedTextField(
-                    name, { if (it.length <= NocturneAccount.NAME_MAX + 5) name = it; error = null }, singleLine = true, enabled = !busy,
+                    name, { if (it.length <= NocturneAccount.NAME_MAX + 5 || it.length < name.length) name = it; error = null }, singleLine = true, enabled = !busy,
                     label = { Text(tr("Nama pengguna", "Name")) },
                     isError = nameProblem != null,
                     supportingText = if (changed) ({ Text(nameProblem ?: tr("2–30 karakter: huruf, angka, spasi, . _ - '", "2–30 characters: letters, numbers, spaces, . _ - '")) }) else null,
@@ -417,7 +420,7 @@ private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sy
                     busy = true; error = null
                     scope.launch {
                         try {
-                            if (dev.spooteer.data.account.NameRules.clean(name) != user.name.orEmpty()) sync.setName(name)
+                            if (nameChanged()) sync.setName(name)
                             newPhoto?.let { sync.setPhoto(it.jpeg) }
                             onDone()
                         } catch (e: AccountException) {
@@ -435,7 +438,7 @@ private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sy
                     }
                 },
                 enabled = !busy && name.isNotBlank() &&
-                    (dev.spooteer.data.account.NameRules.clean(name) == user.name.orEmpty() || dev.spooteer.data.account.NameRules.problem(name) == null),
+                    (!nameChanged() || dev.spooteer.data.account.NameRules.problem(name) == null),
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = Sp.Accent, contentColor = Sp.OnAccent),
             ) {
