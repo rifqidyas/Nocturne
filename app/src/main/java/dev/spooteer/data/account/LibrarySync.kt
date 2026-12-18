@@ -102,6 +102,8 @@ class LibrarySync(
     private val deviceId: String by lazy { plain.get(K_DEVICE) ?: UUID.randomUUID().toString().also { plain.put(K_DEVICE, it) } }
 
     private val photoFile = File(filesDir, "account_photo.jpg")
+    private val sourceFile = File(filesDir, "account_photo_original.jpg")
+    private val cropFile = File(filesDir, "account_photo_original.json")
     private val _photo = MutableStateFlow<ByteArray?>(null)
     /** Your profile photo (JPEG), the same on all your devices; null = none. */
     val photo: StateFlow<ByteArray?> = _photo.asStateFlow()
@@ -436,8 +438,11 @@ class LibrarySync(
         noteSeen(uid)
     }
 
-    /** Sets (or with null removes) your profile photo: a small JPEG, see ProfilePhoto. Needs a connection. */
-    suspend fun setPhoto(jpeg: ByteArray?) {
+    /**
+     * Sets (or with null removes) your profile photo: a small JPEG, see ProfilePhoto. Needs a
+     * connection. [source]: what it was cut from, to adjust it later ([photoSource]); stays on this device.
+     */
+    suspend fun setPhoto(jpeg: ByteArray?, source: PhotoSource? = null) {
         val uid = account.signedIn?.uid ?: throw AccountException(tr("Belum masuk", "Not signed in"), "SIGNED_OUT")
         if (jpeg != null && jpeg.size > MAX_PHOTO_BYTES) throw AccountException(tr("Foto terlalu besar", "The photo is too large"), "PHOTO")
         awaitFirstSync(uid)
@@ -448,8 +453,21 @@ class LibrarySync(
             put("profile/photoAt", sv)
         })
         storePhoto(jpeg)
+        if (jpeg != null && source != null) runCatching {
+            sourceFile.writeBytes(source.jpeg)
+            cropFile.writeText(json.encodeToString(SavedCrop.serializer(), SavedCrop(source.crop, jpeg.contentHashCode())))
+        }
         noteSeen(uid)
     }
+
+    /** What the photo [jpeg] was cut from, if that was done on this device. */
+    fun photoSource(jpeg: ByteArray): PhotoSource? = runCatching {
+        val saved = json.decodeFromString(SavedCrop.serializer(), cropFile.readText())
+        if (saved.photo == jpeg.contentHashCode()) PhotoSource(sourceFile.readBytes(), saved.crop) else null
+    }.getOrNull()
+
+    @Serializable
+    private data class SavedCrop(val crop: PhotoCrop, /** Which finished photo it belongs to. */ val photo: Int)
 
     /** The name / photo times now in the account: what this device already has. */
     private suspend fun noteSeen(uid: String) {
@@ -485,6 +503,8 @@ class LibrarySync(
     }
 
     private fun storePhoto(jpeg: ByteArray?) {
+        // Removed, signed out, or another photo came from another device: the original goes as well.
+        if (jpeg == null || photoSource(jpeg) == null) { sourceFile.delete(); cropFile.delete() }
         runCatching {
             if (jpeg == null) photoFile.delete()
             else {

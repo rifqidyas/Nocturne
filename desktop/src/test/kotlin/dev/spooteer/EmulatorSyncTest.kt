@@ -131,7 +131,7 @@ class EmulatorSyncTest {
             laptop.songs("Santai")?.contains("X") == true && laptop.store.state.value.liked.size == 2 &&
                 laptop.store.state.value.plays["yt:A"]?.count == 2 && phone.store.state.value.plays["yt:A"]?.count == 2
         }
-        val photo = dev.spooteer.ui.screens.ProfilePhoto.shrink(java.awt.image.BufferedImage(900, 600, java.awt.image.BufferedImage.TYPE_INT_RGB))
+        val photo = profilePhoto(java.awt.image.BufferedImage(900, 600, java.awt.image.BufferedImage.TYPE_INT_RGB))
         phone.sync.setName("Nama Baru")
         phone.sync.setPhoto(photo)
         laptop.sync.syncNow()
@@ -198,7 +198,7 @@ class EmulatorSyncTest {
         phone.account.signUp(email, "rahasia1", "Hapus"); phone.go()
         laptop.account.signIn(email, "rahasia1"); laptop.go()
         eventually("laptop has it") { laptop.names() == setOf("Santai") }
-        phone.sync.setPhoto(dev.spooteer.ui.screens.ProfilePhoto.shrink(java.awt.image.BufferedImage(300, 300, java.awt.image.BufferedImage.TYPE_INT_RGB)))
+        phone.sync.setPhoto(profilePhoto(java.awt.image.BufferedImage(300, 300, java.awt.image.BufferedImage.TYPE_INT_RGB)))
         val uid = phone.account.signedIn!!.uid
 
         val laptopToken = laptop.account.idToken() // still valid for a while after the deletion

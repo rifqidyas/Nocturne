@@ -366,7 +366,7 @@ class AccountSyncTest {
         val img = java.awt.image.BufferedImage(1200, 800, java.awt.image.BufferedImage.TYPE_INT_ARGB).apply {
             createGraphics().apply { color = java.awt.Color(30, 80, 160); fillRect(0, 0, 1200, 800); color = java.awt.Color.ORANGE; fillOval(400, 200, 400, 400); dispose() }
         }
-        val jpeg = dev.spooteer.ui.screens.ProfilePhoto.shrink(img)
+        val jpeg = profilePhoto(img)
         phone.sync.setName("  Rifqi   Dyas ")
         phone.sync.setPhoto(jpeg)
         assertEquals("Rifqi Dyas", phone.account.signedIn?.name)
@@ -398,14 +398,38 @@ class AccountSyncTest {
         eventually("photo gone after signing out") { phone.sync.photo.value == null }
     }
 
+    /** "Atur foto" later: the original stays on this device, and only as long as it belongs to the photo shown. */
+    @Test fun theOriginalPhotoStaysOnThisDeviceOnly() = runBlocking {
+        val (phone, laptop) = pair("asli@example.com")
+        val jpeg = profilePhoto(java.awt.image.BufferedImage(600, 400, java.awt.image.BufferedImage.TYPE_INT_RGB))
+        val crop = dev.spooteer.data.account.PhotoCrop(zoom = 2f, x = 0.25f, turns = 1)
+        phone.sync.setPhoto(jpeg, dev.spooteer.data.account.PhotoSource(byteArrayOf(1, 2, 3), crop))
+        assertEquals(crop, phone.sync.photoSource(jpeg)!!.crop)
+        assertTrue(phone.sync.photoSource(jpeg)!!.jpeg.contentEquals(byteArrayOf(1, 2, 3)))
+        laptop.sync.syncNow()
+        eventually("photo on the laptop") { laptop.sync.photo.value?.contentEquals(jpeg) == true }
+        assertEquals("not sent to the account", null, laptop.sync.photoSource(jpeg))
+
+        // Another photo from the laptop: the phone's original no longer fits.
+        val other = profilePhoto(java.awt.image.BufferedImage(50, 50, java.awt.image.BufferedImage.TYPE_INT_ARGB))
+        laptop.sync.setPhoto(other)
+        phone.sync.syncNow()
+        eventually("the laptop's photo on the phone") { phone.sync.photo.value?.contentEquals(other) == true }
+        assertEquals(null, phone.sync.photoSource(other)); assertEquals(null, phone.sync.photoSource(jpeg))
+
+        phone.sync.setPhoto(jpeg, dev.spooteer.data.account.PhotoSource(byteArrayOf(1), crop))
+        phone.account.signOut()
+        eventually("gone after signing out") { phone.sync.photoSource(jpeg) == null }
+    }
+
     @Test fun profilePhotosAreMadeSmallAndSquare() {
         for ((w, h) in listOf(4000 to 3000, 300 to 900, 50 to 50)) {
             val img = java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB)
             val r = java.util.Random(1)
             for (x in 0 until w step 7) for (y in 0 until h step 7) img.setRGB(x, y, r.nextInt())
-            val jpeg = dev.spooteer.ui.screens.ProfilePhoto.shrink(img)
+            val jpeg = profilePhoto(img)
             val back = javax.imageio.ImageIO.read(jpeg.inputStream())
-            assertEquals(256, back.width); assertEquals(256, back.height)
+            assertEquals(384, back.width); assertEquals(384, back.height)
             assertTrue("${jpeg.size} bytes", jpeg.size <= LibrarySync.MAX_PHOTO_BYTES)
         }
     }
@@ -631,4 +655,13 @@ internal class FakeFirebase {
     }
 
     companion object { private const val STOP = "\u0000stop" }
+}
+
+/** A picture as the app makes a profile photo of it when nothing is adjusted. */
+internal fun profilePhoto(image: java.awt.image.BufferedImage): ByteArray {
+    val bytes = java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(image, "png", it) }.toByteArray()
+    val ready = dev.spooteer.ui.components.PhotoDrawing.prepare(dev.spooteer.ui.screens.ProfilePhoto.decode(bytes)!!)
+    return dev.spooteer.ui.screens.ProfilePhoto.encode(
+        dev.spooteer.ui.components.PhotoDrawing.render(ready, dev.spooteer.data.account.PhotoCrop(), androidx.compose.ui.graphics.Color.White, dev.spooteer.ui.screens.ProfilePhoto.SIZE),
+    )
 }

@@ -1,5 +1,13 @@
 package dev.spooteer.ui.screens
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
+import dev.spooteer.ui.components.PhotoEditor
+import dev.spooteer.ui.components.PhotoDrawing
+import dev.spooteer.data.account.PhotoSource
+import dev.spooteer.data.account.PhotoCrop
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -369,6 +377,7 @@ fun ProfileAvatar(photo: ByteArray?, photoUrl: String?, name: String?, size: and
 }
 
 /** Your name and photo, the same on all your devices and in the dashboard. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sync: LibrarySync, onDone: () -> Unit) {
     val scope = rememberCoroutineScope()
@@ -380,9 +389,31 @@ private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sy
     var newPhoto by remember { mutableStateOf<PhotoChange?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val pick = rememberProfilePhotoPicker(onPicked = { newPhoto = PhotoChange(it); error = null }, onError = { error = it })
+    // The picture being adjusted, and how it starts.
+    var editing by remember { mutableStateOf<Pair<ImageBitmap, PhotoCrop>?>(null) }
+    val pick = rememberProfilePhotoPicker(onPicked = { editing = it to PhotoCrop(); error = null }, onError = { error = it })
     val shown = when (val c = newPhoto) { null -> photo; else -> c.jpeg }
+    val source = remember(shown) { newPhoto?.source ?: shown?.let(sync::photoSource) }
     val fieldColors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Sp.Accent, cursorColor = Sp.Accent, focusedLabelColor = Sp.Accent)
+
+    editing?.let { (image, start) ->
+        PhotoEditor(image, start, onDismiss = { editing = null }) { crop, fill ->
+            editing = null
+            busy = true
+            scope.launch {
+                val made = withContext(Dispatchers.Default) {
+                    runCatching {
+                        PhotoChange(
+                            ProfilePhoto.encode(PhotoDrawing.render(image, crop, fill, ProfilePhoto.SIZE)),
+                            PhotoSource(ProfilePhoto.encode(image, maxBytes = 1024 * 1024), crop),
+                        )
+                    }.getOrNull()
+                }
+                if (made != null) newPhoto = made else error = tr("Foto ini tidak bisa dipakai", "Couldn't use this photo")
+                busy = false
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDone() },
@@ -390,8 +421,14 @@ private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sy
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
                 ProfileAvatar(shown, if (newPhoto == null) user.photoUrl else null, name, 96.dp)
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = pick, enabled = !busy) { Text(tr("Ganti foto", "Change photo"), color = Sp.Accent) }
+                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
+                    TextButton(onClick = pick, enabled = !busy) { Text(if (shown == null) tr("Pilih foto", "Choose photo") else tr("Ganti foto", "Change photo"), color = Sp.Accent) }
+                    if (source != null) TextButton(enabled = !busy, onClick = {
+                        scope.launch {
+                            val image = withContext(Dispatchers.IO) { ProfilePhoto.decode(source.jpeg) }
+                            if (image != null) editing = image to source.crop
+                        }
+                    }) { Text(tr("Atur foto", "Adjust photo"), color = Sp.Accent) }
                     if (shown != null) TextButton(onClick = { newPhoto = PhotoChange(null) }, enabled = !busy) {
                         Text(tr("Hapus foto", "Remove photo"), color = MaterialTheme.colorScheme.error)
                     }
@@ -421,7 +458,7 @@ private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sy
                     scope.launch {
                         try {
                             if (nameChanged()) sync.setName(name)
-                            newPhoto?.let { sync.setPhoto(it.jpeg) }
+                            newPhoto?.let { sync.setPhoto(it.jpeg, it.source) }
                             onDone()
                         } catch (e: AccountException) {
                             error = e.message
@@ -451,5 +488,5 @@ private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sy
     )
 }
 
-/** A chosen photo ([jpeg]), or removing it (null). */
-private class PhotoChange(val jpeg: ByteArray?)
+/** A chosen photo ([jpeg]) and what it was cut from, or removing it (null). */
+private class PhotoChange(val jpeg: ByteArray?, val source: PhotoSource? = null)

@@ -134,7 +134,7 @@ class AccountUiTest {
 
         // Edit profile: rename.
         onNodeWithText("Edit profil").performClick()
-        onNodeWithText("Ganti foto").assertExists()
+        onNodeWithText("Pilih foto").assertExists()
         shot("edit-profil")
         onAllNodes(hasSetTextAction())[0].performTextClearance()
         onAllNodes(hasSetTextAction())[0].performTextInput("Nama Baru")
@@ -144,6 +144,23 @@ class AccountUiTest {
         waitForText("Nama Baru")
         waitForText("Tersinkron", substring = true)
         assert(fake.dump().contains("Santai")) { "the playlist was uploaded" }
+
+        // A photo set on this device can be adjusted again without choosing it anew.
+        val big = java.awt.image.BufferedImage(900, 300, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        val original = java.io.ByteArrayOutputStream().also { javax.imageio.ImageIO.write(big, "png", it) }.toByteArray()
+        kotlinx.coroutines.runBlocking { s.sync.setPhoto(profilePhoto(big), dev.spooteer.data.account.PhotoSource(original, dev.spooteer.data.account.PhotoCrop(zoom = 2f))) }
+        onNodeWithText("Edit profil").performClick()
+        waitForText("Atur foto")
+        onNodeWithText("Atur foto").performClick()
+        waitForText("Pakai foto")
+        onNodeWithText("Putar").performClick()
+        shot("atur-foto-di-profil")
+        onNodeWithText("Pakai foto").performClick()
+        waitUntil(timeoutMillis = 15_000) { onAllNodesWithText("Pakai foto").fetchSemanticsNodes().isEmpty() }
+        waitUntil(timeoutMillis = 15_000) { runCatching { onNodeWithText("Simpan").assertIsEnabled() }.isSuccess }
+        onNodeWithText("Simpan").performClick()
+        waitUntil(timeoutMillis = 15_000) { s.sync.photo.value?.let(s.sync::photoSource)?.crop == dev.spooteer.data.account.PhotoCrop(zoom = 2f, turns = 1) }
+        waitUntil(timeoutMillis = 15_000) { onAllNodesWithText("Simpan").fetchSemanticsNodes().isEmpty() }
 
         // Sign out (confirm in the dialog).
         onNodeWithText("Keluar").performClick()
