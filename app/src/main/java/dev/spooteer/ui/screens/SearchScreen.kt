@@ -414,8 +414,8 @@ fun SearchScreen(player: PlayerController, nav: NavHostController) {
 private fun GenreTile(genre: Genre, photo: String?, modifier: Modifier, onClick: () -> Unit) {
     val tint = Sp.tintFor(genre.key)
     Box(
-        modifier.height(104.dp).clip(RoundedCornerShape(16.dp))
-            .background(Brush.linearGradient(listOf(tint, tint.copy(alpha = 0.6f))))
+        modifier.height(104.dp).clip(RoundedCornerShape(12.dp))
+            .background(Brush.linearGradient(listOf(tint, tint.copy(alpha = 0.78f))))
             .pressScale(onClick),
     ) {
         if (photo != null) {
@@ -427,7 +427,7 @@ private fun GenreTile(genre: Genre, photo: String?, modifier: Modifier, onClick:
             )
         }
         Column(Modifier.padding(14.dp)) {
-            Text(genre.label, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
+            Text(genre.label, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(8.dp))
             Box(Modifier.size(30.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
                 Icon(genre.icon, null, tint = Color.White, modifier = Modifier.size(18.dp))

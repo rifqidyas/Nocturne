@@ -353,7 +353,7 @@ private fun DeleteAccountDialog(account: NocturneAccount, sync: LibrarySync, onD
 @Composable
 fun ProfileAvatar(photo: ByteArray?, photoUrl: String?, name: String?, size: androidx.compose.ui.unit.Dp) {
     Box(
-        Modifier.size(size).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF1E4E8C), Color(0xFF4BB8FA)))),
+        Modifier.size(size).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF1E4E8C), Color(0xFF2F86D0)))),
         contentAlignment = Alignment.Center,
     ) {
         when {

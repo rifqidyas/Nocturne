@@ -198,15 +198,15 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
     // Transparent: the app's background gradients (palette on top, playing song at the bottom) show through.
     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = BottomChromePadding)) {
         item(key = "header") {
-            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.85f), tint.copy(alpha = 0.25f), Color.Transparent)))) {
+            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.42f), tint.copy(alpha = 0.12f), Color.Transparent)))) {
                 IconButton(onClick = { nav.popBackStack() }, modifier = Modifier.statusBarsPadding().padding(start = 4.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Kembali", "Back"))
                 }
                 Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = Alignment.Center) {
                     val art = Modifier.shadow(12.dp, if (ref.kind == CollectionType.ARTIST) CircleShape else RoundedCornerShape(18.dp))
                     when {
-                        ref.kind == CollectionType.LIKED -> GradientArt(art, LikedGradient[0], LikedGradient[1])
-                        ref.kind == CollectionType.DOWNLOADS -> GradientArt(art, DownloadsGradient[0], DownloadsGradient[1])
+                        ref.kind == CollectionType.LIKED -> GradientArt(art, LikedGradient)
+                        ref.kind == CollectionType.DOWNLOADS -> GradientArt(art, DownloadsGradient)
                         else -> CoverArt(
                             ref.artworkUrl ?: (detail as? Load.Ok)?.data?.ref?.artworkUrl, 208.dp, art,
                             shape = if (ref.kind == CollectionType.ARTIST) CircleShape else RoundedCornerShape(18.dp),
@@ -491,8 +491,8 @@ private fun DownloadSectionHeader(title: String, count: Int, first: Boolean) {
 }
 
 @Composable
-private fun GradientArt(modifier: Modifier, a: Color, b: Color) {
-    Box(modifier.size(208.dp).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(a, b))), contentAlignment = Alignment.Center) {
+private fun GradientArt(modifier: Modifier, colors: List<Color>) {
+    Box(modifier.size(208.dp).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(colors)), contentAlignment = Alignment.Center) {
         Icon(Icons.Default.Favorite, null, tint = Color.White, modifier = Modifier.size(72.dp))
     }
 }

@@ -140,9 +140,8 @@ fun HomePage(player: PlayerController, nav: NavHostController) {
             }
         }
 
-        item(key = "recent") {
-            val history = local.playHistory.take(6)
-            if (history.isEmpty()) return@item
+        val history = local.playHistory.take(6)
+        if (history.isNotEmpty()) item(key = "recent") {
             Column {
                 Column(Modifier.fillMaxWidth()) {
                     SectionHead(tr("Baru saja kamu dengar", "Recently played"), action = tr("Riwayat", "History"),
@@ -157,11 +156,11 @@ fun HomePage(player: PlayerController, nav: NavHostController) {
                             }.handCursor().padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(time.format(Date(e.playedAt)), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Dk.Muted, modifier = Modifier.width(48.dp))
+                            Text(time.format(Date(e.playedAt)), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Dk.Muted, modifier = Modifier.width(48.dp))
                             CoverArt(e.track.artworkUrl, 44.dp, shape = RoundedCornerShape(12.dp))
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(e.track.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(e.track.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(e.track.artistLine, fontSize = 12.sp, color = Dk.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             OfflineDot(dl[e.track.id])
@@ -210,8 +209,8 @@ fun HomePage(player: PlayerController, nav: NavHostController) {
 }
 
 /**
- * Your most played artist across the top of Home: their photo on the right fading into blue,
- * name, how often you played them, play your songs by them, save, open.
+ * Your most played artist across the top of Home: their photo on the right, name, how often you
+ * played them, play your songs by them, save, open. On a deep navy card (the same in both themes).
  */
 @Composable
 private fun ArtistHero(name: String, plays: Int, tracks: List<dev.spooteer.data.model.Track>, player: PlayerController, onOpen: (CollectionRef) -> Unit) {
@@ -222,34 +221,31 @@ private fun ArtistHero(name: String, plays: Int, tracks: List<dev.spooteer.data.
     }
     val a = artist
     val saved = a != null && c.store.state.collectAsStateWithLifecycle().value.saved.any { it.id == a.id }
-    val shape = RoundedCornerShape(24.dp)
-    val navy = Color(0xFF0B1626)
+    val shape = RoundedCornerShape(16.dp)
+    val ink = Color(0xFF0B1626)
     Box(
         Modifier.fillMaxWidth().height(240.dp).clip(shape)
-            .background(Brush.linearGradient(listOf(Color(0xFF1B4F94), Color(0xFF0D2A52), navy))),
+            .background(Brush.linearGradient(listOf(Color(0xFF173E73), Color(0xFF0E2443), ink))),
     ) {
         coil3.compose.AsyncImage(
             a?.artworkUrl ?: first.artworkUrl, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.58f),
         )
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0.38f to navy, 0.8f to navy.copy(alpha = 0f))))
+        // The photo fades into the ink behind the text, so the text always reads.
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0.38f to ink, 0.8f to ink.copy(alpha = 0f))))
         Column(Modifier.align(Alignment.BottomStart).padding(28.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.LocalFireDepartment, null, tint = Color(0xFFA0E9FF), modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(tr("Paling sering kamu putar", "Your most played"), color = Color(0xFFA0E9FF), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(Modifier.height(6.dp))
+            Text(tr("Paling sering kamu putar", "Your most played"), color = Color(0xFFA0E9FF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(4.dp))
             Text(name, style = display(40.sp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val listeners = a?.subtitle?.removePrefix("Artist • ")?.removePrefix("Artis • ")?.takeIf { it.isNotBlank() }
             Text(listOfNotNull(tr("$plays kali diputar", "$plays plays"), listeners).joinToString(" · "),
                 color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp)
             Spacer(Modifier.height(16.dp))
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
-                    Modifier.size(46.dp).clip(CircleShape).background(Dk.Primary).clickable { player.play(tracks, 0) }.handCursor(),
+                    Modifier.size(44.dp).clip(CircleShape).background(Dk.Primary).clickable { player.play(tracks, 0) }.handCursor(),
                     contentAlignment = Alignment.Center,
-                ) { Icon(Icons.Default.PlayArrow, tr("Putar", "Play"), tint = Dk.OnPrimary, modifier = Modifier.size(26.dp)) }
+                ) { Icon(Icons.Default.PlayArrow, tr("Putar lagu $name", "Play songs by $name"), tint = Dk.OnPrimary, modifier = Modifier.size(24.dp)) }
                 if (a != null) {
                     HeroPill(if (saved) tr("Tersimpan", "Saved") else tr("Simpan", "Save")) { c.store.toggleSaved(a) }
                     HeroPill(tr("Buka artis", "Open artist")) { onOpen(a) }
@@ -262,57 +258,50 @@ private fun ArtistHero(name: String, plays: Int, tracks: List<dev.spooteer.data.
 @Composable
 private fun HeroPill(text: String, onClick: () -> Unit) {
     Text(
-        text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-        modifier = Modifier.clip(RoundedCornerShape(18.dp))
-            .border(1.dp, Color.White.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick).handCursor().padding(horizontal = 16.dp, vertical = 8.dp),
+        text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+        modifier = Modifier.clip(RoundedCornerShape(10.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick).handCursor().padding(horizontal = 14.dp, vertical = 8.dp),
     )
 }
 
+/**
+ * Top of Home before you've played much: the song you played last, with its cover (the one rich
+ * thing on the page), to pick up where you left off. Nothing played yet: where to start.
+ */
 @Composable
 private fun Hero(recent: List<dev.spooteer.data.model.Track>, liked: List<dev.spooteer.data.model.Track>, player: PlayerController) {
-    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-    val greeting = when (hour) {
-        in 4..10 -> tr("Selamat pagi.", "Good morning.")
-        in 11..14 -> tr("Selamat siang.", "Good afternoon.")
-        in 15..17 -> tr("Selamat sore.", "Good afternoon.")
-        else -> tr("Selamat malam.", "Good evening.")
-    }
-    val dateLine = SimpleDateFormat("EEEE · HH.mm", if (Lang.english) Locale.ENGLISH else Locale("in", "ID")).format(Date())
     val last = recent.firstOrNull()
-    val bg = if (Sp.isDark) Brush.linearGradient(listOf(Color(0xFF1B4F94), Color(0xFF0D2A52), Color(0xFF0B1626)))
-    else Brush.linearGradient(listOf(Color(0xFF9EDDFF), Color(0xFFC4E2F5), Color(0xFFE3F2FD)))
-    val onBg = if (Sp.isDark) Color.White else Color(0xFF0D1B2E)
+    val shape = RoundedCornerShape(16.dp)
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(bg).padding(32.dp),
-        verticalAlignment = Alignment.Bottom,
+        Modifier.fillMaxWidth().clip(shape)
+            .background(Brush.linearGradient(listOf(Sp.Accent.copy(alpha = if (Sp.isDark) 0.18f else 0.14f), Dk.Panel)))
+            .border(1.dp, Dk.Edge, shape).padding(24.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(dateLine.replaceFirstChar { it.uppercase() }, color = if (Sp.isDark) Color(0xFFA0E9FF) else Sp.AccentDark,
-                fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
-            Text(greeting, style = display(46.sp), color = onBg)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                if (last != null) tr("Lanjutkan dari \"${last.title}\" oleh ${last.artistLine}, atau mulai yang baru.",
-                    "Continue from \"${last.title}\" by ${last.artistLine}, or start something new.")
-                else tr("Cari lagu di atas, atau impor playlist Spotify-mu.", "Search for a song above, or import your Spotify playlist."),
-                color = onBg.copy(alpha = 0.8f), fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(18.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (recent.isNotEmpty()) DkButton(tr("Lanjutkan", "Continue"), { player.play(recent, 0) }, icon = Icons.Default.PlayArrow,
-                    kind = BtnKind.PRIMARY, height = 42.dp)
-                if (liked.isNotEmpty()) DkButton(tr("Acak lagu disukai", "Shuffle liked songs"),
-                    { player.play(liked, liked.indices.random(), shuffle = true) }, icon = Icons.Default.Shuffle, height = 42.dp)
-            }
+        if (last != null) {
+            CoverArt(last.artworkUrl, 148.dp, shape = RoundedCornerShape(12.dp))
+            Spacer(Modifier.width(28.dp))
         }
-        // A small stack of the latest covers.
-        val covers = recent.take(3)
-        if (covers.isNotEmpty()) Box(Modifier.size(width = 200.dp, height = 160.dp)) {
-            covers.getOrNull(2)?.let { CoverArt(it.artworkUrl, 112.dp, Modifier.offset(0.dp, 34.dp).rotate(-8f), RoundedCornerShape(22.dp)) }
-            covers.getOrNull(1)?.let { CoverArt(it.artworkUrl, 112.dp, Modifier.offset(80.dp, 26.dp).rotate(7f), RoundedCornerShape(22.dp)) }
-            CoverArt(covers[0].artworkUrl, 132.dp, Modifier.offset(34.dp, 6.dp), RoundedCornerShape(24.dp))
+        Column(Modifier.weight(1f)) {
+            Text(if (last != null) tr("Terakhir kamu putar", "Last played") else tr("Belum ada lagu yang diputar", "Nothing played yet"),
+                color = Dk.Muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                last?.title ?: tr("Cari lagu lewat kolom Cari, atau impor playlist Spotify-mu", "Search for a song, or import your Spotify playlist"),
+                style = display(if (last != null) 34.sp else 26.sp), color = Sp.Text, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            if (last != null) Text(last.artistLine, color = Dk.Dim, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp))
+            if (recent.isNotEmpty() || liked.isNotEmpty()) {
+                Spacer(Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (recent.isNotEmpty()) DkButton(tr("Lanjutkan", "Continue"), { player.play(recent, 0) }, icon = Icons.Default.PlayArrow,
+                        kind = BtnKind.PRIMARY, height = 40.dp)
+                    if (liked.isNotEmpty()) DkButton(tr("Acak lagu disukai", "Shuffle liked songs"),
+                        { player.play(liked, liked.indices.random(), shuffle = true) }, icon = Icons.Default.Shuffle, height = 40.dp)
+                }
+            }
         }
     }
 }
@@ -334,7 +323,7 @@ private fun QuickPicks(s: HomeSection, player: PlayerController) {
                     CoverArt(t.artworkUrl, 44.dp, shape = RoundedCornerShape(12.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(t.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(t.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(t.artistLine, fontSize = 12.sp, color = Dk.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -357,7 +346,7 @@ private fun VideoRow(s: HomeSection, player: PlayerController) {
                             modifier = Modifier.fillMaxSize())
                     }
                     Spacer(Modifier.height(8.dp))
-                    Text(v.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Sp.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(v.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(v.artistLine, fontSize = 12.sp, color = Dk.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }

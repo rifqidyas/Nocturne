@@ -43,7 +43,7 @@ import dev.spooteer.ui.screens.DownloadsGradient
 import dev.spooteer.ui.screens.LikedGradient
 import dev.spooteer.ui.theme.Sp
 
-/** Cover of a collection: its picture, or the gradient + icon for Liked / Downloads. */
+/** Cover of a collection: its picture, or the soft gradient + icon for Liked / Downloads. */
 @Composable
 fun RefArt(ref: CollectionRef, size: Dp?, modifier: Modifier = Modifier, radius: Dp = 18.dp) {
     val shape = if (ref.kind == CollectionType.ARTIST) CircleShape else RoundedCornerShape(radius)
@@ -61,7 +61,8 @@ fun RefArt(ref: CollectionRef, size: Dp?, modifier: Modifier = Modifier, radius:
     }
 }
 
-fun tintBrush(id: String): Brush = Sp.tintFor(id).let { Brush.linearGradient(listOf(it, it.copy(alpha = 0.55f))) }
+/** Behind a cover (and while it loads): a soft gradient of the collection's blue tint. */
+fun tintBrush(id: String): Brush = Sp.tintFor(id).let { Brush.linearGradient(listOf(it, it.copy(alpha = 0.75f))) }
 
 /** Grid / row card: cover with title and subtitle under it. */
 @Composable
@@ -73,13 +74,13 @@ fun RefCard(ref: CollectionRef, onClick: () -> Unit, modifier: Modifier = Modifi
         Box {
             RefArt(ref, null)
             if (badge != null) Text(
-                badge, color = Color(0xFFA0E9FF), fontSize = 11.sp, fontWeight = FontWeight.ExtraBold,
+                badge, color = Color(0xFFA0E9FF), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(8.dp))
                     .background(Color(0xBF04182E)).padding(horizontal = 8.dp, vertical = 3.dp),
             )
         }
         Column {
-            Text(ref.title, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(ref.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (ref.subtitle.isNotBlank()) Text(ref.subtitle, fontSize = 12.sp, color = Dk.Muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -103,9 +104,7 @@ fun CardRow(title: String, items: List<CollectionRef>, onOpen: (CollectionRef) -
 @Composable
 fun TallCard(ref: CollectionRef, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Box(
-        modifier.width(184.dp).height(244.dp).clip(RoundedCornerShape(24.dp)).background(Brush.linearGradient(
-            listOf(Sp.tintFor(ref.id), Sp.tintFor(ref.id).copy(alpha = 0.5f)),
-        )).clickable(onClick = onClick).handCursor(),
+        modifier.width(184.dp).height(244.dp).clip(RoundedCornerShape(16.dp)).background(tintBrush(ref.id)).clickable(onClick = onClick).handCursor(),
     ) {
         if (ref.artworkUrl != null) AsyncImage(ref.artworkUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color(0xE6050A12))))
@@ -128,7 +127,7 @@ fun RefRow(ref: CollectionRef, onClick: () -> Unit, meta: String = ref.subtitle,
         RefArt(ref, 60.dp, radius = 16.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(ref.title, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(ref.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(meta, fontSize = 12.sp, color = Dk.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (progress != null) ThinBar(progress, Modifier.fillMaxWidth(), height = 3.dp)
         }

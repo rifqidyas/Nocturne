@@ -167,10 +167,10 @@ fun LibraryPage(nav: NavHostController) {
                         RefArt(ref, 52.dp, radius = 14.dp)
                         Spacer(Modifier.width(16.dp))
                         Column(Modifier.weight(2f)) {
-                            Text(ref.title, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(ref.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(ref.subtitle, fontSize = 12.sp, color = Dk.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        Text(if (off > 0) tr("$off offline", "$off offline") else "", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Sp.Accent)
+                        Text(if (off > 0) tr("$off offline", "$off offline") else "", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Sp.Accent)
                     }
                 }
             }

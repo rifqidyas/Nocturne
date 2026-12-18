@@ -137,8 +137,8 @@ fun RightColumn(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 moods.forEach { m ->
                     Text(
-                        m.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
-                        modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(Sp.tintFor(m.title))
+                        m.title, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color.White,
+                        modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Sp.tintFor(m.title)).hoverBg(RoundedCornerShape(10.dp), Color.White.copy(alpha = 0.12f))
                             .clickable { onMood(m) }.handCursor().padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
@@ -166,7 +166,7 @@ private fun RowsThatFit(content: @Composable (Int) -> Unit) =
 @Composable
 private fun Heading(text: String, trailing: (@Composable () -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(bottom = 8.dp, start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Sp.Text, modifier = Modifier.weight(1f))
+        Text(text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text, modifier = Modifier.weight(1f))
         trailing?.invoke()
     }
 }
@@ -178,14 +178,14 @@ private fun Muted(text: String) = Text(text, fontSize = 12.sp, color = Dk.Muted,
 @Composable
 private fun ContinueCard(recent: List<Track>, player: PlayerController, height: androidx.compose.ui.unit.Dp) {
     val last = recent.firstOrNull()
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(16.dp)
     Column(
         Modifier.fillMaxWidth().height(height).clip(shape)
-            .background(Brush.linearGradient(listOf(Sp.Accent.copy(alpha = 0.38f), Dk.Panel)))
-            .border(1.dp, Dk.Edge, shape).padding(14.dp),
+            .background(Brush.linearGradient(listOf(Sp.Accent.copy(alpha = 0.18f), Dk.Panel)))
+            .border(1.dp, Dk.Edge, shape).padding(16.dp),
     ) {
         Text(if (last != null) tr("Lanjutkan", "Continue") else tr("Mulai dengarkan", "Start listening"),
-            fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Sp.Text)
+            fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text)
         Spacer(Modifier.height(12.dp))
         if (last == null) Muted(tr("Cari lagu di kolom Cari, atau impor playlist Spotify-mu.", "Search for a song, or import your Spotify playlist."))
         else if (recent.size < 2) {
@@ -245,14 +245,15 @@ private fun LyricsCard(track: Track, player: PlayerController, onOpen: () -> Uni
     val c = LocalContext.current.container
     val lyrics by produceState<Lyrics?>(null, track.id) { value = runCatching { c.lyrics.lyrics(track) }.getOrNull() }
     val tint by rememberArtworkColor(track.artworkUrl, Sp.Accent)
-    val bg = Color(tint.red * 0.45f, tint.green * 0.45f, tint.blue * 0.45f)
-    val shape = RoundedCornerShape(18.dp)
+    // Night ink with a third of the cover's colour: the song colours the panel, quietly.
+    val bg = androidx.compose.ui.graphics.lerp(Color(0xFF141821), tint, 0.32f)
+    val shape = RoundedCornerShape(16.dp)
     Column(
         Modifier.fillMaxWidth().height(height).clip(shape).background(bg).border(1.dp, Color.White.copy(alpha = 0.12f), shape)
             .clickable(onClick = onOpen).handCursor().padding(start = 16.dp, end = 8.dp, top = 8.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("Lirik", "Lyrics"), fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
+            Text(tr("Lirik", "Lyrics"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.weight(1f))
             DkIconButton(Icons.Default.OpenInFull, tr("Perbesar lirik", "Expand lyrics"), onOpen, tint = Color.White, size = 30.dp, iconSize = 15.dp)
         }
         Spacer(Modifier.height(4.dp))
@@ -269,7 +270,7 @@ private fun LyricsCard(track: Track, player: PlayerController, onOpen: () -> Uni
                             val current = from + i == active
                             Text(
                                 line.text.ifBlank { "♪" },
-                                fontSize = if (current) 18.sp else 14.sp, fontWeight = FontWeight.Bold, lineHeight = if (current) 23.sp else 18.sp,
+                                fontSize = if (current) 18.sp else 14.sp, fontWeight = FontWeight.SemiBold, lineHeight = if (current) 23.sp else 18.sp,
                                 color = when {
                                     current -> Color.White
                                     from + i < active -> Color.White.copy(alpha = 0.42f)
@@ -312,7 +313,7 @@ private fun WeekCard(history: List<dev.spooteer.data.local.HistoryEntry>) {
     Column(Modifier.fillMaxWidth().clip(shape).background(Dk.Panel).padding(horizontal = 16.dp, vertical = 14.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(if (totalMin >= 60) "${totalMin / 60}j ${totalMin % 60}m".let { if (Lang.english) it.replace("j", "h") else it } else "${totalMin}m",
-                fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Sp.Text)
+                fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text)
             Spacer(Modifier.width(8.dp))
             Text(tr("minggu ini · $songs lagu", "this week · $songs songs"), fontSize = 11.5.sp, color = Dk.Muted,
                 modifier = Modifier.padding(bottom = 4.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)

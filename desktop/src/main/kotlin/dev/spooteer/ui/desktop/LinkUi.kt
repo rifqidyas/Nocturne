@@ -105,7 +105,7 @@ fun DevicesButton(player: PlayerController, size: Dp = 32.dp, iconSize: Dp = 18.
             containerColor = if (Sp.isDark) Color(0xFF141B25) else Color.White, shape = RoundedCornerShape(16.dp),
         ) {
             Column(Modifier.width(320.dp).padding(horizontal = 6.dp)) {
-                Text(tr("Perangkat", "Devices"), color = Sp.Text, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold,
+                Text(tr("Perangkat", "Devices"), color = Sp.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(start = 10.dp, top = 4.dp, bottom = 8.dp))
                 DeviceRow(
                     Icons.Default.Computer, tr("Laptop ini", "This computer"),
@@ -162,13 +162,13 @@ private fun DeviceRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = if (selected) Sp.Accent else Sp.Text, fontSize = 13.5.sp, fontWeight = FontWeight.Bold,
+                Text(title, color = if (selected) Sp.Accent else Sp.Text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (playing) Icon(Icons.Default.GraphicEq, null, tint = Sp.Accent, modifier = Modifier.padding(start = 6.dp).size(14.dp))
             }
             Text(subtitle, color = Dk.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (badge != null) Text(badge, color = Dk.Muted, fontSize = 10.5.sp, fontWeight = FontWeight.Bold,
+        if (badge != null) Text(badge, color = Dk.Muted, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).background(Dk.Soft).padding(horizontal = 6.dp, vertical = 2.dp))
     }
 }
@@ -225,7 +225,7 @@ fun PairDialog(onDismiss: () -> Unit) {
                         Text(
                             if (connected.isNotEmpty()) tr("Terhubung: ", "Connected: ") + connected.joinToString { it.name }
                             else tr("Menunggu HP…", "Waiting for a phone…"),
-                            color = if (connected.isNotEmpty()) Sp.Accent else Dk.Dim, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                            color = if (connected.isNotEmpty()) Sp.Accent else Dk.Dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -261,7 +261,7 @@ fun PairDialog(onDismiss: () -> Unit) {
 private fun Step(n: Int, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(26.dp).clip(CircleShape).background(Sp.Accent.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-            Text("$n", color = Sp.Accent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+            Text("$n", color = Sp.Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.width(12.dp))
         Text(text, color = Sp.Text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 18.sp)
@@ -346,7 +346,7 @@ fun RemoteCard(peer: LinkPeer, player: PlayerController, modifier: Modifier = Mo
             Icon(Icons.Default.PhoneAndroid, null, tint = Sp.Accent, modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(6.dp))
             Text(tr("Memutar di ${peer.name}", "Playing on ${peer.name}") + " · " + viaLabel(peer.via),
-                color = Sp.Accent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                color = Sp.Accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

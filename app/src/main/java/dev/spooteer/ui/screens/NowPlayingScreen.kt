@@ -363,7 +363,7 @@ fun NowPlayingScreen(
             Spacer(Modifier.height(28.dp))
 
             Text(
-                track.title, fontSize = 24.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                track.title, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(),
             )
             // Tap the artist name to open the artist page.
@@ -464,7 +464,7 @@ private fun lyricLines(l: Lyrics): List<String> =
 @Composable
 private fun LyricLineWithRoman(
     text: String, roman: String?, color: Color, fontSize: androidx.compose.ui.unit.TextUnit,
-    align: TextAlign = TextAlign.Start, weight: FontWeight = FontWeight.Bold, modifier: Modifier = Modifier,
+    align: TextAlign = TextAlign.Start, weight: FontWeight = FontWeight.SemiBold, modifier: Modifier = Modifier,
 ) {
     Column(modifier) {
         Text(text.ifBlank { "♪" }, color = color, fontSize = fontSize, fontWeight = weight, textAlign = align,

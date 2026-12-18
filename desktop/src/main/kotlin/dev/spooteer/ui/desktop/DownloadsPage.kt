@@ -87,7 +87,7 @@ fun DownloadsPage(player: PlayerController, nav: NavHostController) {
         item(key = "panels") {
             FlowRow(maxItemsInEachRow = 2, horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(Dk.Panel).padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(tr("Penyimpanan", "Storage"), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Sp.Text)
+                    Text(tr("Penyimpanan", "Storage"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text)
                     Row(verticalAlignment = Alignment.Bottom) {
                         Text(formatSize(used), style = display(34.sp), color = Sp.Text)
                         Spacer(Modifier.width(8.dp))
@@ -98,7 +98,7 @@ fun DownloadsPage(player: PlayerController, nav: NavHostController) {
                 }
                 Column(Modifier.weight(1f).clip(RoundedCornerShape(24.dp)).background(Dk.Panel).padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row {
-                        Text(tr("Sedang diunduh", "Downloading"), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Sp.Text, modifier = Modifier.weight(1f))
+                        Text(tr("Sedang diunduh", "Downloading"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text, modifier = Modifier.weight(1f))
                         Text(tr("${active.size} lagu · maks. 4 sekaligus", "${active.size} songs · 4 at a time"), fontSize = 12.sp, color = Dk.Muted)
                     }
                     if (active.isEmpty()) Text(tr("Tidak ada unduhan yang berjalan.", "Nothing downloading right now."), color = Dk.Muted, fontSize = 13.sp)
@@ -109,8 +109,8 @@ fun DownloadsPage(player: PlayerController, nav: NavHostController) {
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row {
-                                    Text(t.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                    Text(if (dl[t.id] == DlState.QUEUED) tr("antre", "queued") else "${(p * 100).toInt()}%", fontSize = 12.sp, color = Sp.Accent, fontWeight = FontWeight.Bold)
+                                    Text(t.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text(if (dl[t.id] == DlState.QUEUED) tr("antre", "queued") else "${(p * 100).toInt()}%", fontSize = 12.sp, color = Sp.Accent, fontWeight = FontWeight.SemiBold)
                                 }
                                 ThinBar(p, Modifier.fillMaxWidth())
                             }
@@ -134,7 +134,7 @@ fun DownloadsPage(player: PlayerController, nav: NavHostController) {
                     CoverArt(sec.tracks.firstOrNull()?.artworkUrl, 52.dp, shape = RoundedCornerShape(16.dp))
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(sec.title, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(sec.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(tr("${sec.tracks.size} lagu", "${sec.tracks.size} songs"), fontSize = 12.sp, color = Dk.Muted)
                     }
                     Icon(if (isOpen) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, null, tint = Dk.Dim)

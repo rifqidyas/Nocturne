@@ -239,7 +239,7 @@ fun DesktopRoot(player: PlayerController, desktopNav: DesktopNav) {
                     onForward = { desktopNav.goForward() },
                 )
                 // One sheet of glass: sidebar | page + player | recommendations, artists, lyrics.
-                val sheet = RoundedCornerShape(22.dp)
+                val sheet = RoundedCornerShape(16.dp)
                 Row(
                     Modifier.weight(1f).fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
                         .clip(sheet).background(Dk.Glass).border(1.dp, Dk.Edge, sheet),

@@ -63,26 +63,26 @@ import dev.spooteer.ui.theme.Sp
 
 /**
  * Colours of the Windows layout, on top of the app theme ([Sp]) so light mode still works.
- * The window is one sheet of tinted "glass" over a picture; in dark mode the panels on it are
- * light washes so the picture still shows through a little.
+ * The window is one sheet of lightly tinted glass over a faint blue glow; panels on it are soft
+ * washes. Kept low so the album covers stay the strongest colour.
  */
 object Dk {
-    /** The glass sheet that holds the whole app, over the night picture. */
-    val Glass: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0xA30A1426) else Color(0xC7F7FBFF)
+    /** The sheet that holds the whole app, over the glow. */
+    val Glass: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0xCC0C121C) else Color(0xD9F7FBFF)
     /** Thin lines between the sheet's columns and around it. */
-    val Edge: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x24A0E9FF) else Color(0x1F0D1B2E)
+    val Edge: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x1AA0E9FF) else Color(0x1A0D1B2E)
     val Window: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0xFF0A1220) else Sp.Bg
-    val Panel: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x14FFFFFF) else Color(0xB3EAF3FC)
-    val Soft: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x1FFFFFFF) else Color(0xFFDDEBF8)
+    val Panel: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x12FFFFFF) else Color(0xB3EAF3FC)
+    val Soft: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x1CFFFFFF) else Color(0xFFDDEBF8)
     val Hover: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x12FFFFFF) else Color(0xFFE3EEF9)
     val Line: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x1AFFFFFF) else Sp.Divider
-    val Selected: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x332196F3) else Color(0xFFD3E7FA)
-    val Muted: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0xFF7D8DA1) else Sp.TextMuted
-    val Dim: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0xFF9FB0C4) else Sp.TextDim
+    val Selected: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x262196F3) else Color(0xFFD7E8F8)
+    val Muted: Color @Composable @ReadOnlyComposable get() = Sp.TextMuted
+    val Dim: Color @Composable @ReadOnlyComposable get() = Sp.TextDim
     val Danger: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0xFFFF9B8F) else Color(0xFFC62828)
 
-    /** Main buttons: ocean blue gradient with dark text. */
-    val Primary = Brush.horizontalGradient(listOf(Color(0xFF2196F3), Color(0xFF00A9FF)))
+    /** Main buttons: a soft ocean-blue gradient (two close blues, not a rainbow), dark text. */
+    val Primary: Brush = Brush.horizontalGradient(listOf(Color(0xFF2C9CF0), Color(0xFF4BB8FA)))
     val OnPrimary = Color(0xFF04182E)
 }
 
@@ -91,13 +91,14 @@ val InterFont: FontFamily = FontFamily(
     Font("font/Inter-Regular.ttf", FontWeight.Normal),
     Font("font/Inter-Medium.ttf", FontWeight.Medium),
     Font("font/Inter-SemiBold.ttf", FontWeight.SemiBold),
-    Font("font/Inter-Bold.ttf", FontWeight.Bold),
-    Font("font/Inter-ExtraBold.ttf", FontWeight.ExtraBold),
-    Font("font/Inter-ExtraBold.ttf", FontWeight.Black),
+    // Nocturne tops out at SemiBold: anything heavier asked for (e.g. by a Material default) gets it too.
+    Font("font/Inter-SemiBold.ttf", FontWeight.Bold),
+    Font("font/Inter-SemiBold.ttf", FontWeight.ExtraBold),
+    Font("font/Inter-SemiBold.ttf", FontWeight.Black),
 )
 
-/** Headings: Inter Bold, slightly tighter. */
-fun display(size: TextUnit) = TextStyle(fontFamily = InterFont, fontWeight = FontWeight.Bold, fontSize = size, letterSpacing = (-0.5).sp)
+/** Headings: Inter SemiBold, slightly tighter at display sizes only. */
+fun display(size: TextUnit) = TextStyle(fontFamily = InterFont, fontWeight = FontWeight.SemiBold, fontSize = size, letterSpacing = (-0.4).sp)
 
 /** The theme's text styles in Inter, so every Text and Material component uses it. */
 fun androidx.compose.material3.Typography.inInter(): androidx.compose.material3.Typography = androidx.compose.material3.Typography(
@@ -162,7 +163,7 @@ fun DkButton(
             Icon(icon, null, tint = fg, modifier = Modifier.size(17.dp))
             Spacer(Modifier.width(8.dp))
         }
-        Text(text, color = fg, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, maxLines = 1)
+        Text(text, color = fg, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
     }
 }
 
@@ -203,7 +204,7 @@ fun SectionHead(title: String, modifier: Modifier = Modifier, subtitle: String? 
             if (subtitle != null) Text(subtitle, color = Dk.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp))
         }
         if (action != null) Text(
-            action, color = Dk.Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            action, color = Dk.Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onAction).handCursor().padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }

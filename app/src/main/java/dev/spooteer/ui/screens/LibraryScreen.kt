@@ -122,12 +122,12 @@ fun LibraryScreen(nav: NavHostController) {
             add(PinnedTile("liked", tr("Lagu yang Disukai", "Liked Songs"), tr("${local.liked.size} lagu", "${local.liked.size} songs"),
                 Icons.Default.Favorite, LikedGradient) { nav.openCollection(LikedRef) })
             if (ytmSignedIn) add(PinnedTile("ytm-liked", tr("Disukai di YouTube Music", "Liked on YouTube Music"), tr("Dari akun kamu", "From your account"),
-                Icons.Default.SmartDisplay, listOf(Color(0xFFB3261E), Color(0xFFFF8A80))) {
+                Icons.Default.SmartDisplay, listOf(Color(0xFFB3261E), Color(0xFFD25550))) {
                 nav.openCollection(dev.spooteer.data.ytmusic.YtMusicProvider.LIKED_MUSIC)
             })
         }
         if (f == LibFilter.ALL) add(PinnedTile("history", tr("Riwayat pemutaran", "Listening history"), tr("$historyCount lagu • 2 hari", "$historyCount songs • 2 days"),
-            Icons.Default.History, listOf(Color(0xFF6499E9), Color(0xFF9EDDFF))) { nav.navigate("history") })
+            Icons.Default.History, listOf(Color(0xFF4F86D9), Color(0xFF6FB3E8))) { nav.navigate("history") })
         if (f == LibFilter.ALL || f == LibFilter.DOWNLOADED) add(PinnedTile("downloads", tr("Unduhan", "Downloads"), tr("${local.downloaded.size} lagu • offline", "${local.downloaded.size} songs • offline"),
             Icons.Default.DownloadForOffline, DownloadsGradient) { nav.openCollection(DownloadsRef) })
     }
@@ -214,7 +214,7 @@ private fun NewPlaylistButton(lite: Boolean, onClick: () -> Unit, modifier: Modi
                 val s = 0.6f + 0.4f * appear.value
                 scaleX = s; scaleY = s; alpha = appear.value.coerceIn(0f, 1f)
             }
-            .shadow(if (lite) 0.dp else 8.dp, CircleShape, ambientColor = Sp.AccentDark, spotColor = Sp.AccentDark)
+            .shadow(if (lite) 0.dp else 4.dp, CircleShape)
             .size(58.dp)
             .background(Brush.linearGradient(listOf(Sp.Accent, Sp.AccentDark)), CircleShape)
             .pressScale(onClick)
@@ -255,28 +255,21 @@ fun PlaylistNameDialog(title: String, confirm: String, initial: String = "", onD
 
 private class PinnedTile(val key: String, val title: String, val subtitle: String, val icon: ImageVector, val colors: List<Color>, val onClick: () -> Unit)
 
-/** Big square tile (Liked, YouTube Music likes, history, downloads). */
+/** Pinned tile (Liked, YouTube Music likes, history, downloads): a plain card; its colour sits in the icon only. */
 @Composable
 private fun PinnedTileView(t: PinnedTile) {
-    val shape = RoundedCornerShape(18.dp)
-    Box(
-        Modifier.fillMaxWidth().aspectRatio(1f).pressScale(t.onClick).clip(shape)
-            .background(Brush.linearGradient(t.colors), shape),
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        Modifier.fillMaxWidth().aspectRatio(1.5f).pressScale(t.onClick).clip(shape)
+            .background(Sp.Card, shape).padding(12.dp),
     ) {
-        // Large faded icon in the corner as decoration; a small solid one up top.
-        Icon(
-            t.icon, null, tint = Color.White.copy(alpha = 0.16f),
-            modifier = Modifier.align(Alignment.BottomEnd).offset(x = 18.dp, y = 18.dp).size(112.dp),
-        )
         Box(
-            Modifier.padding(14.dp).size(42.dp).background(Color.White.copy(alpha = 0.22f), CircleShape),
+            Modifier.size(40.dp).background(Brush.linearGradient(t.colors), RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center,
         ) { Icon(t.icon, null, tint = Color.White, modifier = Modifier.size(22.dp)) }
-        Column(Modifier.align(Alignment.BottomStart).padding(14.dp)) {
-            Text(t.title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(2.dp))
-            Text(t.subtitle, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
+        Spacer(Modifier.weight(1f))
+        Text(t.title, color = Sp.Text, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(t.subtitle, color = Sp.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

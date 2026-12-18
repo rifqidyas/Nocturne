@@ -106,7 +106,7 @@ fun SettingsScreen(nav: NavHostController) {
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(20.dp)).background(Sp.Card).padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF16808C), Color(0xFF4BB8FA)))), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF16808C), Color(0xFF3A9FD8)))), contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, tint = Color.White)
                 }
                 Spacer(Modifier.width(14.dp))

@@ -252,7 +252,7 @@ fun SpooteerRoot(player: PlayerController) {
     // Song colour and glow are read only while drawing: changing songs animates the
     // background without recomposing the screens above it.
     val artColorState = rememberArtworkColor(ui.track?.artworkUrl, Sp.Accent)
-    val musicAlphaState = animateFloatAsState(if (music) (if (dark) 0.45f else 0.32f) else 0f, tween(600), label = "musicGlow")
+    val musicAlphaState = animateFloatAsState(if (music) (if (dark) 0.24f else 0.16f) else 0f, tween(600), label = "musicGlow")
 
     // Everything under the full player: not drawn while the player covers the whole screen
     // (it's hidden anyway), so an open player costs the GPU one screen per frame, not two.
@@ -306,6 +306,7 @@ fun SpooteerRoot(player: PlayerController) {
                 } else {
                     drawRect(Brush.verticalGradient(glow, startY = 0f, endY = size.height * 0.5f))
                 }
+                // While music plays, a little of the cover's colour rises from the bottom.
                 val musicAlpha = musicAlphaState.value
                 if (musicAlpha > 0f) {
                     drawRect(Brush.verticalGradient(
@@ -557,7 +558,7 @@ private fun BottomBar(nav: NavHostController) {
                 // Colour is read while drawing, so switching tabs doesn't recompose the text.
                 BasicText(
                     tab.shortLabel, maxLines = 1,
-                    style = TextStyle(fontSize = 11.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium),
+                    style = TextStyle(fontSize = 11.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
                     color = { labelColor.value },
                 )
             }

@@ -67,10 +67,10 @@ fun TrackHeader(
 ) {
     Row(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         val style = Modifier
-        Text("#", color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = style.width(34.dp))
+        Text("#", color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = style.width(34.dp))
         Spacer(Modifier.width(58.dp))
         Box(Modifier.weight(2.2f)) { HeaderCell(tr("JUDUL", "TITLE"), SortBy.TITLE, sort, onSort) }
-        if (showAlbum) Text("ALBUM", color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1.3f).padding(start = 14.dp))
+        if (showAlbum) Text("ALBUM", color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1.3f).padding(start = 14.dp))
         Spacer(Modifier.width(36.dp + 36.dp + 32.dp - 24.dp))
         Box(Modifier.width(52.dp + 24.dp), contentAlignment = Alignment.CenterEnd) { HeaderCell(tr("DURASI", "TIME"), SortBy.DURATION, sort, onSort, end = true) }
         if (handles) Spacer(Modifier.width(DragHandleWidth))
@@ -92,7 +92,7 @@ private fun HeaderCell(label: String, option: SortBy, sort: TrackSort?, onSort: 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (end) HeaderArrow(active, turn)
-        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+        Text(label, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         if (!end) HeaderArrow(active, turn)
     }
 }
@@ -147,7 +147,7 @@ fun TrackLine(
             }
             Column(Modifier.weight(2.2f)) {
                 Text(
-                    track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                     color = if (isCurrent) Sp.Accent else Sp.Text,
                 )
                 Text(

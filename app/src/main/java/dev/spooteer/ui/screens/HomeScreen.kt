@@ -81,7 +81,6 @@ import dev.spooteer.ui.components.VideoCarousel
 import dev.spooteer.ui.components.pressScale
 import dev.spooteer.ui.navigation.openCollection
 import dev.spooteer.ui.theme.Sp
-import java.util.Calendar
 
 val LikedRef: CollectionRef get() = CollectionRef("local:liked", CollectionType.LIKED.name, tr("Lagu yang Disukai", "Liked Songs"), "Playlist")
 val DownloadsRef: CollectionRef get() = CollectionRef("local:downloads", CollectionType.DOWNLOADS.name, tr("Unduhan", "Downloads"), tr("Bisa diputar offline", "Plays offline"))
@@ -97,11 +96,11 @@ val LocalBottomChromeHeight = androidx.compose.runtime.staticCompositionLocalOf<
     androidx.compose.runtime.mutableIntStateOf(0)
 }
 
-/** Gradient used for "Lagu yang Disukai" everywhere (ocean palette). */
-val LikedGradient = listOf(Color(0xFF2C5EAD), Color(0xFF00A9FF))
+/** "Lagu yang Disukai" everywhere: a soft gradient between two close ocean blues (white heart on it). */
+val LikedGradient = listOf(Color(0xFF2C5EAD), Color(0xFF2A86D6))
 
-/** Gradient for "Unduhan" (deep ocean -> teal). */
-val DownloadsGradient = listOf(Color(0xFF0D47A1), Color(0xFF16808C))
+/** "Unduhan": deep ocean to a muted teal. */
+val DownloadsGradient = listOf(Color(0xFF0D47A1), Color(0xFF14708A))
 
 /** The first chip ("Untukmu" / "For you"): stored as "" so it survives a language switch. */
 private const val FOR_YOU = ""
@@ -300,13 +299,8 @@ private fun Header(
             RoundIconButton(Icons.Default.FavoriteBorder, tr("Lagu yang Disukai", "Liked Songs"), onLiked)
         }
         Spacer(Modifier.height(18.dp))
-        val first = name?.trim()?.split(" ")?.firstOrNull()?.takeIf { it.isNotBlank() }
-        if (first != null) {
-            Text(greeting(), style = MaterialTheme.typography.bodyMedium, color = Sp.TextDim)
-            Text(tr("Hai, $first", "Hi, $first"), fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } else {
-            Text(greeting(), fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
-        }
+        // The page's name, like the other tabs (no greeting).
+        Text(tr("Beranda", "Home"), fontSize = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
     }
 }
 
@@ -319,12 +313,10 @@ fun RoundIconButton(icon: ImageVector, description: String, onClick: () -> Unit,
 }
 
 /** Soft palette colours for the featured cards (from the Nocturne palette, dark text on top). */
-private val FeaturedColors = listOf(Color(0xFF89CFF3), Color(0xFFA0E9FF), Color(0xFFC4E2F5), Color(0xFF4BB8FA))
-private val FeaturedText = Color(0xFF06223F)
 
 /**
- * Featured cards: soft colour card, title + description, a round play button
- * and save, with the artwork on the right; the next card peeks in.
+ * Featured cards: a plain card, title + description, a round play button
+ * and save, with the artwork on the right (the card's only colour); the next card peeks in.
  */
 @Composable
 private fun FeaturedPager(items: List<CollectionRef>, onOpen: (CollectionRef) -> Unit, onPlay: (CollectionRef) -> Unit) {
@@ -338,30 +330,30 @@ private fun FeaturedPager(items: List<CollectionRef>, onOpen: (CollectionRef) ->
         beyondViewportPageCount = 1,
     ) { page ->
         val ref = items[page]
-        val bg = FeaturedColors[page % FeaturedColors.size]
+        val bg = androidx.compose.ui.graphics.lerp(Sp.Card, Sp.Accent, if (Sp.isDark) 0.14f else 0.12f)
         val saved = local.saved.any { it.id == ref.id }
-        Box(Modifier.fillMaxWidth().height(186.dp).clip(RoundedCornerShape(28.dp)).background(bg).pressScale { onOpen(ref) }) {
+        Box(Modifier.fillMaxWidth().height(186.dp).clip(RoundedCornerShape(16.dp)).background(bg).pressScale { onOpen(ref) }) {
             // Artwork on the right, fading into the card on its left edge.
             Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().aspectRatio(0.9f)) {
                 AsyncImage(ref.artworkUrl, null, contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 70.dp, bottomStart = 28.dp)))
+                    modifier = Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to bg, 0.35f to bg.copy(alpha = 0f))))
             }
             Column(Modifier.fillMaxHeight().fillMaxWidth(0.62f).padding(start = 20.dp, top = 18.dp, bottom = 16.dp)) {
-                Text(ref.title, color = FeaturedText, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(ref.title, color = Sp.Text, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
-                Text(ref.subtitle, color = FeaturedText.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall,
+                Text(ref.subtitle, color = Sp.TextDim, style = MaterialTheme.typography.bodySmall,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.weight(1f))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        Modifier.size(50.dp).clip(CircleShape).background(FeaturedText).pressScale { onPlay(ref) },
+                        Modifier.size(48.dp).clip(CircleShape).background(Sp.Accent).pressScale { onPlay(ref) },
                         contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Default.PlayArrow, tr("Putar", "Play"), tint = Color.White, modifier = Modifier.size(28.dp)) }
-                    Spacer(Modifier.width(6.dp))
+                    ) { Icon(Icons.Default.PlayArrow, tr("Putar", "Play"), tint = Sp.OnAccent, modifier = Modifier.size(26.dp)) }
+                    Spacer(Modifier.width(4.dp))
                     IconButton(onClick = { c.store.toggleSaved(ref) }) {
                         Icon(if (saved) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (saved) tr("Tersimpan", "Saved") else tr("Simpan", "Save"),
-                            tint = FeaturedText)
+                            tint = Sp.TextDim)
                     }
                 }
             }
@@ -396,7 +388,7 @@ fun CollectionPlayRow(ref: CollectionRef, onOpen: () -> Unit, onPlay: () -> Unit
 
 @Composable
 private fun GradientTile(colors: List<Color>, icon: ImageVector) {
-    Box(Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).background(Brush.linearGradient(colors)), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(Brush.linearGradient(colors)), contentAlignment = Alignment.Center) {
         Icon(icon, null, tint = Color.White, modifier = Modifier.size(24.dp))
     }
 }
@@ -453,9 +445,3 @@ fun LikedArt(size: Dp = 58.dp) {
     ) { Icon(Icons.Default.Favorite, null, tint = Color.White, modifier = Modifier.size(size / 2.6f)) }
 }
 
-private fun greeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
-    in 4..10 -> tr("Selamat pagi", "Good morning")
-    in 11..14 -> tr("Selamat siang", "Good afternoon")
-    in 15..17 -> tr("Selamat sore", "Good afternoon")
-    else -> tr("Selamat malam", "Good evening")
-}

@@ -73,7 +73,7 @@ fun SortButton(choices: SortChoices, sort: TrackSort, onPick: (TrackSort) -> Uni
             containerColor = if (Sp.isDark) Color(0xFF141B25) else Color.White, shape = RoundedCornerShape(14.dp),
         ) {
             Text(
-                tr("Urutkan berdasarkan", "Sort by"), color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold,
+                tr("Urutkan berdasarkan", "Sort by"), color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 6.dp),
             )
             choices.options.forEach { option ->
@@ -93,7 +93,7 @@ private fun SortMenuRow(option: SortBy, sort: TrackSort, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(option.title, color = if (selected) Sp.Accent else Sp.Text, fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.SemiBold, modifier = Modifier.weight(1f))
         if (selected && option != SortBy.CUSTOM) Text(sort.directionLabel(), color = Dk.Muted, fontSize = 12.sp, modifier = Modifier.padding(end = 8.dp))
         Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
             val turn by animateFloatAsState(if (sort.descending) 180f else 0f, tween(220, easing = FastOutSlowInEasing), label = "menuArrow")

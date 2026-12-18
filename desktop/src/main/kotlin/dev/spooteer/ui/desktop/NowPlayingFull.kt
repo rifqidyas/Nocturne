@@ -102,7 +102,7 @@ fun NowPlayingFull(
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             DkIconButton(Icons.Default.KeyboardArrowDown, tr("Tutup (Esc)", "Close (Esc)"), onClose, tint = Color(0xFFB8CCE2), size = 42.dp, iconSize = 24.dp)
             Text(
-                tr("Sedang diputar", "Now playing"), color = Color(0xFF8FB2D6), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold,
+                tr("Sedang diputar", "Now playing"), color = Color(0xFF8FB2D6), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f),
             )
             DkIconButton(Icons.Default.PictureInPictureAlt, tr("Mini player", "Mini player"), onMiniPlayer, tint = Color(0xFFB8CCE2), size = 42.dp)
@@ -132,7 +132,7 @@ fun NowPlayingFull(
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     val on = settings.romanizeLyrics
                     Text(
-                        tr("Romanisasi", "Romanization"), fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        tr("Romanisasi", "Romanization"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                         color = if (on) Color(0xFF06101F) else Color(0xFFB8CCE2),
                         modifier = Modifier.clip(RoundedCornerShape(10.dp))
                             .background(if (on) Color(0xFFA0E9FF) else Color.White.copy(alpha = 0.07f))

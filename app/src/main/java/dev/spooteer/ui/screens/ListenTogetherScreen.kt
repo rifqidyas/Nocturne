@@ -157,11 +157,11 @@ private fun HostingCard(s: TogetherState.Hosting, onEnd: () -> Unit) {
     val context = LocalContext.current
     Box(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-            .background(Brush.linearGradient(listOf(Sp.AccentDark, Sp.Accent))).padding(20.dp),
+            .background(Brush.linearGradient(listOf(Color(0xFF1E5FA8), Color(0xFF2F86D0)))).padding(20.dp),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
             Text(tr("Kode sesi", "Session code"), color = Color.White.copy(alpha = 0.8f))
-            Text(s.code.chunked(3).joinToString(" "), color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Bold,
+            Text(s.code.chunked(3).joinToString(" "), color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.SemiBold,
                 fontFamily = FontFamily.Monospace, letterSpacing = 4.sp)
             Spacer(Modifier.height(6.dp))
             Text(

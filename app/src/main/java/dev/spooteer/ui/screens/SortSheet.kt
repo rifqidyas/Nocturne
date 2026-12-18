@@ -106,7 +106,7 @@ fun SortSheet(choices: SortChoices, current: TrackSort, onPick: (TrackSort) -> U
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = Sp.CardHigh) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(
-                tr("Urutkan berdasarkan", "Sort by"), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Sp.Text,
+                tr("Urutkan berdasarkan", "Sort by"), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text,
                 modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp),
             )
             choices.options.forEach { option ->
@@ -137,7 +137,7 @@ private fun SortOptionRow(option: SortBy, current: TrackSort, onClick: () -> Uni
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(option.title, color = fg, fontSize = 15.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+            Text(option.title, color = fg, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
             if (selected && option != SortBy.CUSTOM) Text(current.directionLabel(), color = Sp.TextDim, fontSize = 12.sp)
         }
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {

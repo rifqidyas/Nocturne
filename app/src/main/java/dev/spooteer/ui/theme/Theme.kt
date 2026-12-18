@@ -57,45 +57,47 @@ data class SpColors(
 )
 
 /*
- * Nocturne palettes (reference Color Hunt palettes):
+ * Nocturne palettes (from the Color Hunt references, toned down):
  *  A #00A9FF #89CFF3 #A0E9FF #CDF5FD   B #2C5EAD #1591DC #4BB8FA #C4E2F5
  *  C #6499E9 #9EDDFF #A6F6FF #BEFFF7   D #E3F2FD #90CAF9 #2196F3 #0D47A1
  *
- * Dark:  mostly black (soft, not pure #000), with palette B's deep blues glowing at the top.
- * Light: white with palette C's sky-blue-to-mint at the top.
+ * Dark: soft black with a hint of blue, palette B's deep blues glowing faintly at the top.
+ * Light: a pale blue-white with a light sky wash at the top.
+ * The washes are kept low so the album covers stay the strongest colour on screen.
+ * Every text colour below passes WCAG AA (4.5:1) on bg, card and cardHigh.
  */
 val DarkSpColors = SpColors(
     isDark = true,
-    bg = Color(0xFF111317),        // soft black with a hint of blue
-    elevated = Color(0xFF181B20),
-    card = Color(0xFF1E2229),
-    cardHigh = Color(0xFF282D36),
+    bg = Color(0xFF101318),
+    elevated = Color(0xFF171A20),
+    card = Color(0xFF1D2128),
+    cardHigh = Color(0xFF262B34),
     accent = Color(0xFF4BB8FA),    // sky blue (B)
     accentDark = Color(0xFF1591DC),
-    text = Color(0xFFFFFFFF),
-    textDim = Color(0xFFA9B6C6),
-    textMuted = Color(0xFF6F7B8C),
+    text = Color(0xFFF3F6FA),
+    textDim = Color(0xFFA8B4C3),
+    textMuted = Color(0xFF8A97A8),
     divider = Color(0xFF23272E),
     onAccent = Color(0xFF06223F),
-    aqua = Color(0xFFA0E9FF),
-    glow = listOf(Color(0xFF2C5EAD).copy(alpha = 0.42f), Color(0xFF1591DC).copy(alpha = 0.16f), Color.Transparent),
+    aqua = Color(0xFF8FD9F7),
+    glow = listOf(Color(0xFF2C5EAD).copy(alpha = 0.24f), Color(0xFF1591DC).copy(alpha = 0.08f), Color.Transparent),
 )
 
 val LightSpColors = SpColors(
     isDark = false,
-    bg = Color(0xFFF7FBFF),
-    elevated = Color(0xFFE3F2FD),
-    card = Color(0xFFE6F1FB),
-    cardHigh = Color(0xFFC4E2F5),
-    accent = Color(0xFF1591DC),    // ocean blue, readable on white
+    bg = Color(0xFFF6FAFE),
+    elevated = Color(0xFFE8F1FA),
+    card = Color(0xFFE9F1F9),
+    cardHigh = Color(0xFFD4E6F4),
+    accent = Color(0xFF0F64AC),    // ocean blue, deep enough to read on the light cards
     accentDark = Color(0xFF0D47A1),
     text = Color(0xFF0D1B2E),
-    textDim = Color(0xFF4A6382),
-    textMuted = Color(0xFF7D93AD),
+    textDim = Color(0xFF3E5675),
+    textMuted = Color(0xFF4D6480),
     divider = Color(0xFFD5E5F3),
     onAccent = Color(0xFFFFFFFF),
-    aqua = Color(0xFF00A9FF),
-    glow = listOf(Color(0xFF9EDDFF).copy(alpha = 0.85f), Color(0xFFA6F6FF).copy(alpha = 0.55f), Color(0xFFBEFFF7).copy(alpha = 0.25f), Color.Transparent),
+    aqua = Color(0xFF1591DC),
+    glow = listOf(Color(0xFF9EDDFF).copy(alpha = 0.45f), Color(0xFFA6F6FF).copy(alpha = 0.22f), Color.Transparent),
 )
 
 val LocalSpColors = staticCompositionLocalOf { DarkSpColors }
@@ -121,31 +123,31 @@ object Sp {
     val Glow: List<Color> @Composable @ReadOnlyComposable get() = LocalSpColors.current.glow
 
     /**
-     * Header tints, picked per collection id (cheap: no palette extraction).
-     * Mostly ocean blues/teals to match the Nocturne palette, with a few warm accents for variety.
+     * Tints for tiles and chips, picked per collection id: ocean blues and teals from the
+     * Nocturne palette only (no purple, pink or orange).
      */
     private val tints = listOf(
         Color(0xFF0D47A1), Color(0xFF2C5EAD), Color(0xFF1591DC), Color(0xFF1E6F9F),
-        Color(0xFF16808C), Color(0xFF3A4FB8), Color(0xFF5B5BD6), Color(0xFF2B7A78),
-        Color(0xFF1A5C8A), Color(0xFF6A4FC2), Color(0xFFB4547A), Color(0xFFC2763A),
+        Color(0xFF16808C), Color(0xFF3A4FB8), Color(0xFF2B7A78), Color(0xFF1A5C8A),
     )
     fun tintFor(key: String): Color = tints[key.hashCode().absoluteValue % tints.size]
 }
 
-// System sans-serif (Roboto on most phones): no extra font files to load.
+// System sans-serif (Roboto on most phones): the phone's own voice, no font files to load.
+// Hierarchy from size and colour; weights stay between 400 and 600.
 private fun typography(c: SpColors): Typography {
     val base = FontFamily.Default
     return Typography(
-        displaySmall = TextStyle(fontFamily = base, fontWeight = FontWeight.Black, fontSize = 32.sp, letterSpacing = (-0.5).sp),
-        headlineMedium = TextStyle(fontFamily = base, fontWeight = FontWeight.Bold, fontSize = 26.sp, letterSpacing = (-0.3).sp),
-        titleLarge = TextStyle(fontFamily = base, fontWeight = FontWeight.Bold, fontSize = 22.sp),
-        titleMedium = TextStyle(fontFamily = base, fontWeight = FontWeight.Bold, fontSize = 16.sp),
-        titleSmall = TextStyle(fontFamily = base, fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
+        displaySmall = TextStyle(fontFamily = base, fontWeight = FontWeight.SemiBold, fontSize = 32.sp, letterSpacing = (-0.4).sp),
+        headlineMedium = TextStyle(fontFamily = base, fontWeight = FontWeight.SemiBold, fontSize = 26.sp, letterSpacing = (-0.2).sp),
+        titleLarge = TextStyle(fontFamily = base, fontWeight = FontWeight.SemiBold, fontSize = 22.sp),
+        titleMedium = TextStyle(fontFamily = base, fontWeight = FontWeight.SemiBold, fontSize = 16.sp),
+        titleSmall = TextStyle(fontFamily = base, fontWeight = FontWeight.Medium, fontSize = 14.sp),
         bodyLarge = TextStyle(fontFamily = base, fontSize = 16.sp),
         bodyMedium = TextStyle(fontFamily = base, fontSize = 14.sp),
         bodySmall = TextStyle(fontFamily = base, fontSize = 13.sp, color = c.textDim),
-        labelLarge = TextStyle(fontFamily = base, fontWeight = FontWeight.Bold, fontSize = 14.sp),
-        labelSmall = TextStyle(fontFamily = base, fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
+        labelLarge = TextStyle(fontFamily = base, fontWeight = FontWeight.Medium, fontSize = 14.sp),
+        labelSmall = TextStyle(fontFamily = base, fontWeight = FontWeight.Medium, fontSize = 11.sp),
     )
 }
 

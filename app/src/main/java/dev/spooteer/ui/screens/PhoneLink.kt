@@ -168,7 +168,7 @@ fun DevicesSheet(player: PlayerController, onScan: () -> Unit, onDismiss: () -> 
     fun close() = scope.launch { state.hide(); onDismiss() }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = Sp.CardHigh) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            Text(tr("Hubungkan ke perangkat", "Connect to a device"), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Sp.Text,
+            Text(tr("Hubungkan ke perangkat", "Connect to a device"), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text,
                 modifier = Modifier.padding(horizontal = 8.dp))
             Text(tr("Putar dan kendalikan musik di laptop dari HP ini", "Play and control music on your laptop from this phone"),
                 fontSize = 13.sp, color = Sp.TextDim, modifier = Modifier.padding(horizontal = 8.dp).padding(top = 2.dp, bottom = 14.dp))
@@ -230,7 +230,7 @@ fun DevicesSheet(player: PlayerController, onScan: () -> Unit, onDismiss: () -> 
                 Icon(Icons.Default.QrCodeScanner, null, tint = Sp.Accent, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(tr("Hubungkan laptop", "Connect a laptop"), color = Sp.Accent, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(tr("Hubungkan laptop", "Connect a laptop"), color = Sp.Accent, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     Text(tr("Pindai kode QR dari Nocturne di Windows", "Scan the QR code from Nocturne on Windows"), color = Sp.TextDim, fontSize = 12.sp)
                 }
             }
@@ -260,7 +260,7 @@ private fun DeviceItem(
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, color = if (selected) Sp.Accent else Sp.Text, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                Text(title, color = if (selected) Sp.Accent else Sp.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (playing) Icon(Icons.Default.GraphicEq, null, tint = Sp.Accent, modifier = Modifier.padding(start = 6.dp).size(16.dp))
             }
@@ -282,7 +282,7 @@ fun RemoteMiniPlayer(peer: LinkPeer, onOpen: () -> Unit, modifier: Modifier = Mo
     fun send(cmd: String) { link.select(peer.id); link.command(peer.id, cmd) }
     Row(
         modifier.fillMaxWidth().height(66.dp).shadow(8.dp, CircleShape).clip(CircleShape)
-            .drawBehind { drawRect(Brush.horizontalGradient(listOf(Color(0xFF0E2A47), Color(0xFF1A1D23)))) }
+            .drawBehind { drawRect(Brush.horizontalGradient(listOf(Color(0xFF12263D), Color(0xFF1A1D23)))) }
             .clickable(onClick = onOpen).padding(start = 7.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -338,7 +338,7 @@ fun RemotePlayerSheet(peer: LinkPeer, onDismiss: () -> Unit) {
             ) {
                 Icon(Icons.Default.Computer, null, tint = Sp.Aqua, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(7.dp))
-                Text(tr("Memutar di ${peer.name}", "Playing on ${peer.name}"), color = Sp.Aqua, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                Text(tr("Memutar di ${peer.name}", "Playing on ${peer.name}"), color = Sp.Aqua, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Text(viaText(peer.via), color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
@@ -347,7 +347,7 @@ fun RemotePlayerSheet(peer: LinkPeer, onDismiss: () -> Unit) {
                 CoverArt(track?.artworkUrl, minOf(maxWidth, 300.dp), shape = RoundedCornerShape(22.dp))
             }
             Spacer(Modifier.height(22.dp))
-            Text(track?.title ?: tr("Tidak ada yang diputar", "Nothing playing"), fontSize = 22.sp, fontWeight = FontWeight.Bold,
+            Text(track?.title ?: tr("Tidak ada yang diputar", "Nothing playing"), fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
             Text(track?.artistLine.orEmpty(), fontSize = 15.sp, color = Color.White.copy(alpha = 0.7f),
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
@@ -414,7 +414,7 @@ private fun SheetButton(icon: ImageVector, text: String, modifier: Modifier, pri
         val fg = if (primary) Sp.OnAccent else Color.White
         Icon(icon, null, tint = fg, modifier = Modifier.size(19.dp))
         Spacer(Modifier.width(8.dp))
-        Text(text, color = fg, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(text, color = fg, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -458,7 +458,7 @@ fun LinkScanScreen(nav: NavHostController) {
                     color = Color.White, textAlign = TextAlign.Center, fontSize = 15.sp)
                 Spacer(Modifier.height(18.dp))
                 Box(Modifier.clip(RoundedCornerShape(50)).background(Sp.Accent).clickable { ask.launch(Manifest.permission.CAMERA) }.padding(horizontal = 22.dp, vertical = 12.dp)) {
-                    Text(tr("Izinkan kamera", "Allow camera"), color = Sp.OnAccent, fontWeight = FontWeight.Bold)
+                    Text(tr("Izinkan kamera", "Allow camera"), color = Sp.OnAccent, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -469,7 +469,7 @@ fun LinkScanScreen(nav: NavHostController) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Kembali", "Back"), tint = Color.White)
             }
             Spacer(Modifier.width(12.dp))
-            Text(tr("Hubungkan laptop", "Connect a laptop"), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            Text(tr("Hubungkan laptop", "Connect a laptop"), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
         }
 
         // Bottom: where to find the code, or why this code doesn't work.
@@ -479,10 +479,10 @@ fun LinkScanScreen(nav: NavHostController) {
         ) {
             AnimatedVisibility(wrong, enter = fadeIn(tween(150)), exit = fadeOut(tween(200))) {
                 Text(tr("Ini bukan kode dari Nocturne. Coba kode di layar laptop.", "That's not a Nocturne code. Try the one on your laptop screen."),
-                    color = Color(0xFFFF9B8F), fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
+                    color = Color(0xFFFF9B8F), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
             }
             Text(tr("Arahkan kamera ke kode QR di laptop", "Point the camera at the QR code on your laptop"),
-                color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 tr("Di Nocturne Windows: klik ikon perangkat di pemutar → Hubungkan HP, atau Pengaturan → HP → Tampilkan kode QR.",
                     "In Nocturne for Windows: click the devices icon in the player → Connect a phone, or Settings → Phone → Show QR code."),

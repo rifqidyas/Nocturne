@@ -208,7 +208,7 @@ fun AddSongsPanel(
         // Header
         Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(tr("Tambah lagu", "Add songs"), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Sp.Text)
+                Text(tr("Tambah lagu", "Add songs"), fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text)
                 Text(playlist.name, fontSize = 13.sp, color = Sp.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton(onClick = onClose) { Icon(Icons.Default.Close, tr("Tutup", "Close"), tint = Sp.TextDim) }

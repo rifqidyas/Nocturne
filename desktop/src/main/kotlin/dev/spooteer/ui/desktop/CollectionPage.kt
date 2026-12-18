@@ -205,7 +205,7 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                     CollectionType.ARTIST -> tr("Artis", "Artist")
                     else -> (detail as? Load.Ok)?.data?.description?.takeIf { it.isNotBlank() && it.length < 40 }?.let { "Playlist · $it" } ?: "Playlist"
                 },
-                color = if (Sp.isDark) androidx.compose.ui.graphics.Color(0xFFA0E9FF) else Sp.AccentDark, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold,
+                color = if (Sp.isDark) androidx.compose.ui.graphics.Color(0xFFA0E9FF) else Sp.AccentDark, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
             )
             Text(title, style = display(32.sp), color = Sp.Text, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Text(
@@ -260,7 +260,7 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Row {
-                    Text("Offline", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Sp.Text, modifier = Modifier.weight(1f))
+                    Text("Offline", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text, modifier = Modifier.weight(1f))
                     Text(tr("$offline dari ${tracks.size}", "$offline of ${tracks.size}"), fontSize = 13.sp, color = Dk.Dim)
                 }
                 ThinBar(offline.toFloat() / tracks.size, Modifier.fillMaxWidth(), height = 6.dp)

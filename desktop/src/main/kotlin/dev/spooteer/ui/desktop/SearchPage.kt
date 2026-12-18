@@ -96,8 +96,8 @@ private val GENRES = listOf(
 @Composable
 private fun PhotoTile(label: String, photo: String?, tint: Color, modifier: Modifier, onClick: () -> Unit) {
     Box(
-        modifier.height(112.dp).clip(RoundedCornerShape(20.dp))
-            .background(Brush.linearGradient(listOf(tint, tint.copy(alpha = 0.6f))))
+        modifier.height(112.dp).clip(RoundedCornerShape(12.dp))
+            .background(Brush.linearGradient(listOf(tint, tint.copy(alpha = 0.78f))))
             .clickable(onClick = onClick).handCursor(),
     ) {
         if (photo != null) coil3.compose.AsyncImage(
@@ -307,7 +307,7 @@ private fun Results(query: String, player: PlayerController, nav: NavHostControl
                     Kind.entries.forEachIndexed { i, e ->
                         val on = i == kind
                         Column(Modifier.clickable { kind = i }.handCursor(), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(e.label, color = if (on) Sp.Text else Dk.Muted, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                            Text(e.label, color = if (on) Sp.Text else Dk.Muted, fontWeight = FontWeight.SemiBold, fontSize = 14.sp,
                                 modifier = Modifier.padding(vertical = 8.dp))
                             Box(Modifier.height(3.dp).width(24.dp).clip(RoundedCornerShape(2.dp)).background(if (on) Sp.Accent else Color.Transparent))
                         }
@@ -360,16 +360,15 @@ private fun LazyListScope.allResults(
     val top = data.artists.firstOrNull()
     if (top != null) item(key = "top") {
         Row(
-            Modifier.fillMaxWidth().padding(bottom = 32.dp).clip(RoundedCornerShape(26.dp))
-                .background(if (Sp.isDark) Brush.linearGradient(listOf(Color(0xFF16263C), Color(0xFF10192A), Color(0xFF0E131A)))
-                else Brush.linearGradient(listOf(Color(0xFFD3E7FA), Color(0xFFEAF3FC))))
+            Modifier.fillMaxWidth().padding(bottom = 32.dp).clip(RoundedCornerShape(16.dp))
+                .background(Brush.linearGradient(listOf(Sp.Accent.copy(alpha = 0.16f), Dk.Panel))).border(1.dp, Dk.Edge, RoundedCornerShape(16.dp))
                 .clickable { open(top) }.handCursor().padding(26.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CoverArt(top.artworkUrl, 124.dp, shape = CircleShape)
             Spacer(Modifier.width(26.dp))
             Column(Modifier.weight(1f)) {
-                Text(tr("Paling cocok · Artis", "Top result · Artist"), color = if (Sp.isDark) Color(0xFFA0E9FF) else Sp.AccentDark, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                Text(tr("Paling cocok · Artis", "Top result · Artist"), color = if (Sp.isDark) Color(0xFFA0E9FF) else Sp.AccentDark, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Text(top.title, style = display(38.sp), color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (top.subtitle.isNotBlank()) Text(top.subtitle, color = Dk.Dim, fontSize = 13.sp, maxLines = 1)
                 Spacer(Modifier.height(12.dp))
@@ -403,7 +402,7 @@ private fun LazyListScope.allResults(
                         RefArt(a, 60.dp, radius = 14.dp)
                         Spacer(Modifier.width(14.dp))
                         Column {
-                            Text(a.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(a.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(a.subtitle, fontSize = 12.sp, color = Dk.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }

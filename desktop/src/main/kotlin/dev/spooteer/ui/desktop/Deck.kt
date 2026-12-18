@@ -96,7 +96,7 @@ fun Segmented(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modi
                     .clickable { onSelect(i) }.handCursor().padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
+                Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                     color = when { on && light -> Color(0xFF06101F); on -> Sp.Text; light -> Color(0xFFB8CCE2); else -> Dk.Muted })
             }
         }
@@ -121,9 +121,9 @@ fun SeekRow(player: PlayerController, playing: Boolean, modifier: Modifier = Mod
     } else Column(modifier.fillMaxWidth()) {
         SmoothSeekBar(pos.positionMs, pos.durationMs.value, activeColor, inactive, { player.seekTo(it) }, { preview = it })
         Row(Modifier.fillMaxWidth()) {
-            Text(elapsed, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Sp.Accent)
+            Text(elapsed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Sp.Accent)
             Spacer(Modifier.weight(1f))
-            Text(total, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = timeColor)
+            Text(total, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = timeColor)
         }
     }
 }
@@ -235,7 +235,7 @@ private fun LyricLine(text: String, roman: String?, align: TextAlign, color: Col
     Column(modifier) {
         Text(
             text.ifBlank { "♪" }, color = color, fontSize = size, lineHeight = size * 1.25f, textAlign = align,
-            fontWeight = FontWeight.Bold, fontFamily = if (serif) InterFont else null, modifier = Modifier.fillMaxWidth(),
+            fontWeight = FontWeight.SemiBold, fontFamily = if (serif) InterFont else null, modifier = Modifier.fillMaxWidth(),
         )
         if (!roman.isNullOrBlank()) Text(
             roman, color = color.copy(alpha = color.alpha * 0.7f), fontSize = size * 0.6f, textAlign = align,
@@ -259,7 +259,7 @@ fun QueueView(ui: PlayerUi, player: PlayerController, modifier: Modifier = Modif
     SmoothLazyColumn(modifier, state = listState) {
         fun section(key: String, title: String, entries: List<QueueEntry>, top: Dp) {
             if (entries.isEmpty()) return
-            item(key = key) { Text(title, color = head, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, top = top, bottom = 6.dp)) }
+            item(key = key) { Text(title, color = head, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 6.dp, top = top, bottom = 6.dp)) }
             items(entries, key = { it.key }) { e ->
                 val i = e.place
                 ReorderableItem(drag, key = e.key) { dragging ->
@@ -289,7 +289,7 @@ private fun QueueItem(t: Track, onDark: Boolean, dragging: Boolean, onClick: () 
         CoverArt(t.artworkUrl, 40.dp, shape = RoundedCornerShape(10.dp))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(t.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Text(t.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = if (onDark) Color.White else Sp.Text)
             Text(t.artistLine, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (onDark) Color(0xFF8FB2D6) else Dk.Muted)
         }

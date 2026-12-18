@@ -138,14 +138,14 @@ fun Modifier.smoothVerticalScroll(): Modifier = this.composed {
 fun ColumnLine() = Box(Modifier.width(1.dp).fillMaxHeight().background(Dk.Edge))
 
 /**
- * Behind the glass sheet, like the phone: the palette's blue glow at the top fading into the
- * plain background, and while a song plays its cover colour rising from the bottom.
+ * Behind the glass sheet, like the phone: the palette's faint blue glow at the top fading into the
+ * plain background, and while a song plays a little of its cover colour rising from the bottom.
  */
 fun DrawScope.drawAppBackdrop(glow: List<Color>, art: Color?, dark: Boolean) {
     drawRect(Brush.verticalGradient(glow, startY = 0f, endY = size.height * 0.55f))
     if (art != null) drawRect(
         Brush.verticalGradient(
-            listOf(Color.Transparent, art.copy(alpha = if (dark) 0.55f else 0.32f)),
+            listOf(Color.Transparent, art.copy(alpha = if (dark) 0.28f else 0.16f)),
             startY = size.height * 0.5f, endY = size.height,
         ),
     )

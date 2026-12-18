@@ -95,7 +95,7 @@ fun HistoryPage(player: PlayerController, nav: NavHostController) {
             items(list, key = { "${it.track.id}-${it.playedAt}" }) { e ->
                 val current = ui.track?.id == e.track.id
                 Row(Modifier.widthIn(max = 900.dp).height(IntrinsicSize.Min)) {
-                    Text(time.format(Date(e.playedAt)), fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    Text(time.format(Date(e.playedAt)), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                         color = if (current) Sp.Accent else Dk.Muted, modifier = Modifier.width(56.dp).padding(top = 22.dp))
                     Box(Modifier.width(24.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
                         Box(Modifier.width(2.dp).fillMaxHeight().background(Dk.Line))

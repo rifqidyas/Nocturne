@@ -220,7 +220,7 @@ private fun ResultCard(song: RecognizedSong, onPlay: () -> Unit, onSearch: () ->
     ) {
         CoverArt(song.artworkUrl, 180.dp, shape = RoundedCornerShape(18.dp))
         Spacer(Modifier.height(14.dp))
-        Text(song.title, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(song.title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         Text(song.artist, style = MaterialTheme.typography.bodyLarge, color = Sp.TextDim, textAlign = TextAlign.Center)
         song.album?.let { Text(it, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp)) }
         Spacer(Modifier.height(14.dp))

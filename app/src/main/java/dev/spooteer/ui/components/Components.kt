@@ -102,7 +102,7 @@ private fun VideoThumb(url: String?, modifier: Modifier, small: Boolean) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(if (small) 10.dp else 14.dp))
-            if (!small) Text("VIDEO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            if (!small) Text("VIDEO", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -250,7 +250,7 @@ fun ShortcutTile(ref: CollectionRef, onClick: () -> Unit, modifier: Modifier = M
     ) {
         art?.invoke() ?: CoverArt(ref.artworkUrl, 58.dp, shape = RoundedCornerShape(topStart = 12.dp, bottomStart = 12.dp))
         Text(
-            ref.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold,
+            ref.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold,
             style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 12.dp),
         )
     }

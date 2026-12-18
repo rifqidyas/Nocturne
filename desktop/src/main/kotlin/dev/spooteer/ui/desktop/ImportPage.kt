@@ -90,9 +90,8 @@ fun ImportPage(nav: NavHostController) {
         }
         item(key = "box") {
             Column(
-                Modifier.widthIn(max = 920.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp))
-                    .background(if (Sp.isDark) Brush.linearGradient(listOf(Color(0xFF133763), Color(0xFF0D1E36), Color(0xFF0F141B)))
-                    else Brush.linearGradient(listOf(Color(0xFFD3E7FA), Color(0xFFEAF3FC))))
+                Modifier.widthIn(max = 920.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    .background(Brush.linearGradient(listOf(Sp.Accent.copy(alpha = 0.16f), Dk.Panel))).border(1.dp, Dk.Edge, RoundedCornerShape(16.dp))
                     .padding(28.dp),
                 verticalArrangement = Arrangement.spacedBy(22.dp),
             ) {
@@ -126,7 +125,7 @@ fun ImportPage(nav: NavHostController) {
                         contentAlignment = Alignment.Center,
                     ) {
                         if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Dk.OnPrimary)
-                        else Text(tr("Impor", "Import"), color = Dk.OnPrimary, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                        else Text(tr("Impor", "Import"), color = Dk.OnPrimary, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     }
                 }
             }
@@ -147,7 +146,7 @@ fun ImportPage(nav: NavHostController) {
                 RefArt(p.ref(), 56.dp, radius = 14.dp)
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(p.name, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(p.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         when {
                             prog?.running == true -> tr("Mencocokkan lagu… ${prog.done} dari ${prog.total}", "Matching songs… ${prog.done} of ${prog.total}")
@@ -182,10 +181,10 @@ private fun Step(n: Int, title: String, desc: String, first: Boolean, modifier: 
             Modifier.size(32.dp).clip(RoundedCornerShape(11.dp))
                 .then(if (first) Modifier.background(Dk.Primary) else Modifier.background(Dk.Selected)),
             contentAlignment = Alignment.Center,
-        ) { Text("$n", fontFamily = InterFont, fontWeight = FontWeight.Bold, fontSize = 17.sp, color = if (first) Dk.OnPrimary else Sp.Accent) }
+        ) { Text("$n", fontFamily = InterFont, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, color = if (first) Dk.OnPrimary else Sp.Accent) }
         Spacer(Modifier.width(12.dp))
         Column {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Sp.Text)
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Sp.Text)
             Text(desc, fontSize = 12.sp, color = Dk.Dim, lineHeight = 17.sp)
         }
     }
