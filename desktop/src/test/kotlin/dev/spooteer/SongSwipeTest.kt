@@ -2,6 +2,7 @@ package dev.spooteer
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,9 +22,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -36,6 +40,7 @@ import coil3.decode.DataSource
 import coil3.intercept.Interceptor
 import coil3.request.SuccessResult
 import dev.spooteer.data.model.Track
+import dev.spooteer.i18n.Lang
 import dev.spooteer.ui.components.QueueSong
 import dev.spooteer.ui.components.SongSwipe
 import dev.spooteer.ui.components.SwipeCovers
@@ -43,6 +48,7 @@ import dev.spooteer.ui.components.SwipeSongs
 import dev.spooteer.ui.components.SwipeTitles
 import dev.spooteer.ui.components.rememberSongSwipe
 import dev.spooteer.ui.components.songSwipe
+import dev.spooteer.ui.screens.NextSongRow
 import dev.spooteer.ui.theme.SpooteerTheme
 import dev.spooteer.ui.theme.ThemeMode
 import org.junit.After
@@ -211,6 +217,27 @@ class SongSwipeTest {
             assertEquals(1, f.index); assertTrue("still coming from the left: ${f.swipe.offset}", f.swipe.offset < 0)
             mainClock.autoAdvance = true; waitForIdle()
             assertEquals(0f, f.swipe.offset, 0.001f)
+        }
+    }
+
+    @Test fun theNextSongUnderTheTitleOpensTheQueue() = runDesktopComposeUiTest(380, 260) {
+        Lang.apply("ID")
+        var opened = 0
+        val long = queue[1].copy(title = "Judul lagu yang sangat panjang sekali sampai tidak muat", artworkUrl = "blue")
+        setContent {
+            SpooteerTheme(ThemeMode.DARK) {
+                Column(Modifier.testTag("next").background(Color(0xFF141312)).padding(horizontal = 24.dp)) {
+                    listOf(queue[2], long, null).forEach { NextSongRow(it) { opened++ } }
+                }
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Lagu ketiga · Artis C").performClick()
+        assertEquals(1, opened)
+        onAllNodesWithText("Berikutnya:").assertCountEquals(2) // nothing for "no next song"
+        onNodeWithTag("next").captureToImage().let { img ->
+            val px = IntArray(img.width * img.height); img.readPixels(px)
+            BufferedImage(img.width, img.height, BufferedImage.TYPE_INT_ARGB).also { it.setRGB(0, 0, img.width, img.height, px, 0, img.width); ImageIO.write(it, "png", out.resolve("berikutnya.png")) }
         }
     }
 }

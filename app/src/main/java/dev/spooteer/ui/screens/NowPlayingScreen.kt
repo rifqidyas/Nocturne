@@ -89,9 +89,12 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -351,8 +354,8 @@ fun NowPlayingScreen(
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp).clickable { openArtistOf(context, track, onOpen) },
             )
 
-            // Three lyric lines (previous, current, next); tap for the full lyrics below.
-            LyricsPreview(lyrics, roman, player) { fullscreenLyrics = true }
+            // What plays after this; tap for the queue. Repeating one song, or with the queue open, it says nothing new.
+            NextSongRow(ui.nextSong?.track?.takeIf { !showQueue && ui.repeatMode != Player.REPEAT_MODE_ONE }) { showQueue = true }
 
             SeekBar(player, ui.isPlaying, active, lite)
 
@@ -549,38 +552,34 @@ private fun FullscreenLyrics(
     }
 }
 
-/** Previous, current and next lyric line, centered under the title (synced lyrics only). */
+/** "Berikutnya: …" under the title, with the small cover; nothing when no song follows. */
 @Composable
-private fun LyricsPreview(lyrics: Lyrics?, roman: List<String?>, player: PlayerController, onClick: () -> Unit) {
-    if (lyrics == null || !lyrics.isSynced || lyrics.synced.isEmpty()) {
+internal fun NextSongRow(next: dev.spooteer.data.model.Track?, onOpenQueue: () -> Unit) {
+    if (next == null) {
         Spacer(Modifier.height(18.dp))
         return
     }
-    // Only this block (and the seek bar) reads the position ticks.
-    val pos by player.position.collectAsStateWithLifecycle()
-    val lines = lyrics.synced
-    val active = lines.indexOfLast { it.timeMs <= pos.positionMs }
-    Column(
-        Modifier.fillMaxWidth().padding(vertical = 14.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        listOf(active - 1, active, active + 1).forEach { i ->
-            val current = i == active
-            Text(
-                lines.getOrNull(i)?.text?.ifBlank { "♪" }.orEmpty(),
-                color = if (current) Color.White else Color.White.copy(alpha = 0.38f),
-                fontSize = if (current) 17.sp else 14.sp,
-                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
-                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-            )
-            // Latin version right under the current line.
-            if (current) roman.getOrNull(i)?.let {
-                Text(it, color = Sp.Aqua.copy(alpha = 0.85f), fontSize = 13.sp, textAlign = TextAlign.Center,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth())
+    Crossfade(next, Modifier.fillMaxWidth().padding(vertical = 10.dp), label = "next") { song ->
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Row(
+                Modifier.clip(CircleShape).clickable(onClickLabel = tr("Buka antrean", "Open the queue"), onClick = onOpenQueue)
+                    .heightIn(min = 48.dp).padding(start = 10.dp, end = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CoverArt(song.artworkUrl, 30.dp, shape = RoundedCornerShape(7.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(tr("Berikutnya:", "Next:"), color = Sp.TextDim, fontSize = 14.sp, maxLines = 1)
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Medium)) { append(song.title) }
+                        if (song.artistLine.isNotBlank()) append(" · ${song.artistLine}")
+                    },
+                    color = Sp.TextDim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
             }
         }
-        Text(tr("Ketuk untuk lirik layar penuh", "Tap for full-screen lyrics"), color = Color.White.copy(alpha = 0.3f), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
     }
 }
 
