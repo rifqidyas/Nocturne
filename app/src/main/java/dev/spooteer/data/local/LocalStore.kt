@@ -94,8 +94,12 @@ data class LocalState(
     val trackSorts: Map<String, String> = emptyMap(),
 )
 
+/**
+ * One play. [heard]: it played for 10 seconds (see [HeardTimer]). Until then it is listed on this
+ * device only; the account gets it afterwards.
+ */
 @Serializable
-data class HistoryEntry(val track: Track, val playedAt: Long)
+data class HistoryEntry(val track: Track, val playedAt: Long, val heard: Boolean = true)
 
 /** A downloaded playlist or album: its songs are listed under its name in Unduhan. */
 @Serializable
@@ -387,12 +391,18 @@ class LocalStore(context: Context) {
         update { s ->
             val recent = s.playHistory.firstOrNull()
             val repeat = recent != null && recent.track.id == track.id && now - recent.playedAt < 60_000
-            val list = if (repeat) s.playHistory else listOf(HistoryEntry(track, now)) + s.playHistory
+            val list = if (repeat) s.playHistory else listOf(HistoryEntry(track, now, heard = false)) + s.playHistory
             s.copy(
                 playHistory = list.filter { now - it.playedAt < HISTORY_KEEP_MS }.take(500),
                 plays = if (repeat || track.video) s.plays else countPlay(s.plays, track, now),
             )
         }
+    }
+
+    /** The song has played long enough to count as listened to. */
+    fun markHeard(trackId: String) = update { s ->
+        val i = s.playHistory.indexOfFirst { it.track.id == trackId && !it.heard }
+        if (i < 0) s else s.copy(playHistory = s.playHistory.toMutableList().also { it[i] = it[i].copy(heard = true) })
     }
 
     // ---- Downloads grouped by playlist ----------------------------------------------------

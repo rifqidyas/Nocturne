@@ -29,6 +29,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.spooteer.AppContainer
 import dev.spooteer.MainActivity
+import dev.spooteer.data.local.HeardTimer
 import androidx.media3.datasource.HttpDataSource
 import dev.spooteer.data.source.Trouble
 import dev.spooteer.data.log.AppLog
@@ -59,6 +60,7 @@ class PlaybackService : MediaSessionService() {
     private lateinit var autoQueue: AutoQueue
     private lateinit var crossfader: Crossfader
     private val mainListener: Player.Listener by lazy { listener() }
+    private val heard by lazy { HeardTimer(scope) { c.store.markHeard(it) } }
 
     private val audioAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
 
@@ -146,6 +148,7 @@ class PlaybackService : MediaSessionService() {
                 c.findTrack(id)?.let { t ->
                     c.store.addRecent(t)
                     c.store.addHistory(t) // "Riwayat pemutaran", kept 2 days
+                    heard.song(t.id)
                 }
             }
             prefetchNext(player)
@@ -156,6 +159,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            heard.playing(isPlaying)
             if (isPlaying) { recovery.onPlaying(); stopWaiting(); c.playbackMessage = null }
         }
 

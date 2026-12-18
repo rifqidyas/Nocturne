@@ -22,10 +22,10 @@ class SyncActivityTest {
         var joined = false
 
         /** What LocalStore.addHistory does. */
-        fun play(t: Track, at: Long) {
+        fun play(t: Track, at: Long, heard: Boolean = true) {
             val recent = history.firstOrNull()
             val repeat = recent != null && recent.track.id == t.id && at - recent.playedAt < 60_000
-            if (!repeat) history = listOf(HistoryEntry(t, at)) + history
+            if (!repeat) history = listOf(HistoryEntry(t, at, heard)) + history
             if (!repeat && !t.video) plays = LocalStore.countPlay(plays, t, at)
         }
 
@@ -38,8 +38,9 @@ class SyncActivityTest {
 
         fun receive(other: SyncLibrary, now: Long) {
             lib = SyncMerge.library(lib, other)
-            history = SyncActivity.history(lib, now)
-            plays = SyncActivity.plays(lib, now)
+            val mine = history
+            history = SyncActivity.shownHistory(lib, mine, now)
+            plays = SyncActivity.shownPlays(lib, mine, now)
         }
 
         fun count(n: String) = plays["yt:$n"]?.count ?: 0
@@ -67,6 +68,46 @@ class SyncActivityTest {
         sync(phone, laptop, t0 + 720_000)
         assertEquals(6, phone.count("X"))
         assertEquals(6, laptop.count("X"))
+    }
+
+    /** The account (and what reads it) only gets songs heard for 10 seconds; this device lists them at once. */
+    @Test fun aSkippedSongStaysOnThisDevice() {
+        val phone = Device("phone"); val laptop = Device("laptop")
+        phone.play(song("Old"), t0); sync(phone, laptop, t0 + 1000)
+        phone.play(song("Skipped"), t0 + 100_000, heard = false); phone.play(song("Heard"), t0 + 103_000, heard = false)
+        assertTrue("nothing to send yet", phone.record(t0 + 104_000).isEmpty())
+        // A sync meanwhile doesn't take them out of this device's history or counts.
+        laptop.record(t0 + 105_000); phone.receive(laptop.lib, t0 + 105_000); laptop.receive(phone.lib, t0 + 105_000)
+        assertEquals(listOf("yt:Heard", "yt:Skipped", "yt:Old"), phone.history.map { it.track.id }); assertEquals(listOf("yt:Old"), laptop.history.map { it.track.id })
+        assertEquals(1, phone.count("Skipped")); assertEquals(0, laptop.count("Skipped"))
+        // 10 seconds later.
+        phone.history = phone.history.map { if (it.track.id == "yt:Heard") it.copy(heard = true) else it }
+        assertEquals(2, phone.record(t0 + 114_000).size) // the play and its count
+        laptop.receive(phone.lib, t0 + 115_000); phone.receive(laptop.lib, t0 + 115_000)
+        assertEquals(listOf("yt:Heard", "yt:Old"), laptop.history.map { it.track.id }); assertEquals("when it started", t0 + 103_000, laptop.history.first().playedAt)
+        assertEquals(3, phone.history.size); assertEquals(1, phone.count("Heard")); assertEquals(1, laptop.count("Heard"))
+        // Removing one that was never sent changes nothing in the account.
+        phone.history = phone.history.filterNot { it.track.id == "yt:Skipped" }
+        assertTrue(phone.record(t0 + 120_000).isEmpty())
+    }
+
+    @Test fun firstSignInDoesntCountAnUnheardSongTwice() {
+        val phone = Device("phone")
+        phone.play(song("A"), t0); phone.play(song("A"), t0 + 100_000, heard = false); phone.play(song("B"), t0 + 200_000, heard = false)
+        phone.record(t0 + 201_000); assertEquals(1, phone.lib.taste.values.single().count); assertEquals(1, phone.lib.history.size)
+        phone.history = phone.history.map { it.copy(heard = true) }
+        phone.record(t0 + 211_000); phone.receive(phone.lib, t0 + 212_000)
+        assertEquals(2, phone.count("A")); assertEquals(1, phone.count("B"))
+    }
+
+    @Test fun onlyTimeSpentPlayingCounts() = kotlinx.coroutines.runBlocking {
+        val heard = ArrayList<String>()
+        val t = dev.spooteer.data.local.HeardTimer(this, needMs = 200) { heard += it }
+        t.song("a"); kotlinx.coroutines.delay(300); assertTrue("still loading", heard.isEmpty())
+        t.playing(true); kotlinx.coroutines.delay(100); t.playing(false); kotlinx.coroutines.delay(300); assertTrue("paused", heard.isEmpty())
+        t.playing(true); kotlinx.coroutines.delay(160); assertEquals(listOf("a"), heard)
+        t.song("b"); kotlinx.coroutines.delay(60); t.song("c"); kotlinx.coroutines.delay(300); assertEquals("b was skipped", listOf("a", "c"), heard)
+        t.playing(false); t.playing(true); kotlinx.coroutines.delay(250); assertEquals("once per play", 2, heard.size)
     }
 
     @Test fun firstSignInTakesExistingCountsAsTheyAre() {

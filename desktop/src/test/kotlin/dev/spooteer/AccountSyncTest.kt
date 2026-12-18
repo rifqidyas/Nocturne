@@ -144,7 +144,7 @@ class AccountSyncTest {
         laptop.store.deletePlaylist("p1")
         eventually("Santai gone on the phone") { phone.names() == setOf("Kerja Pagi") }
 
-        // The dashboard sees the account and both devices.
+        // The account knows both devices.
         eventually("devices reported") { (fake.user(phone.account.signedIn!!.uid)?.get("devices") as? JsonObject)?.size == 2 }
         val reported = fake.user(phone.account.signedIn!!.uid)!!
         assertEquals("teman@example.com", reported["profile"]!!.jsonObject["email"]!!.jsonPrimitive.content)
@@ -331,9 +331,10 @@ class AccountSyncTest {
     @Test fun historyAndPlayCountsFollowTheAccount() = runBlocking {
         val (phone, laptop) = pair("riwayat@example.com")
         val t = System.currentTimeMillis()
-        phone.store.addHistory(song("X"), t - 600_000)
-        phone.store.addHistory(song("Y"), t - 400_000)
-        laptop.store.addHistory(song("X"), t - 300_000)
+        fun Device.hear(n: String, at: Long = System.currentTimeMillis()) { store.addHistory(song(n), at); store.markHeard(song(n).id) }
+        phone.hear("X", t - 600_000)
+        phone.hear("Y", t - 400_000)
+        laptop.hear("X", t - 300_000)
         fun hist(d: Device) = d.store.state.value.playHistory.map { it.track.id.removePrefix("yt:") }
         fun count(d: Device, n: String) = d.store.state.value.plays["yt:$n"]?.count ?: 0
 
@@ -347,7 +348,13 @@ class AccountSyncTest {
         assertEquals(2, count(laptop, "X"))
 
         // A new play after that still arrives and counts once.
+        // (In this device's history at once, in the account after 10 seconds of listening.)
         laptop.store.addHistory(song("X"))
+        delay(2_000); laptop.sync.syncNow(); delay(1_000)
+        assertEquals(listOf("X"), hist(laptop)); assertEquals(3, count(laptop, "X")); assertTrue(hist(phone).isEmpty())
+        fun inAccount() = (fake.user(phone.account.signedIn!!.uid)!!["history"] as? JsonObject).orEmpty().values.count { (it as JsonObject)["r"]?.jsonPrimitive?.content.let { r -> r == null || r == "0" } }
+        assertEquals("not in the account yet", 0, inAccount())
+        laptop.store.markHeard(song("X").id)
         eventually("new play on the phone") { hist(phone) == listOf("X") && count(phone, "X") == 3 }
         delay(1_500)
         assertEquals(3, count(phone, "X"))

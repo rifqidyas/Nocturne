@@ -46,7 +46,7 @@ val sharedAndroidOnly = listOf(
     "dev/spooteer/ui/theme/DynamicColors.kt",
 )
 
-/** Nocturne account (Firebase) settings from firebase.properties, see docs/firebase-setup.md. */
+/** Nocturne account (Firebase) settings from firebase.properties (not committed). */
 val firebaseProps = Properties().apply {
     val f = rootProject.file("firebase.properties")
     if (f.exists()) f.inputStream().use { load(it) }

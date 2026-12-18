@@ -16,8 +16,8 @@ val keystoreProps = Properties().apply {
 }
 val hasReleaseKey = keystoreProps.getProperty("storeFile")?.let { file(it).exists() } == true
 
-// Nocturne account (Firebase): `firebase.properties` at the project root (not committed), see
-// docs/firebase-setup.md. Without it the app works as before, just without accounts.
+// Nocturne account (Firebase): `firebase.properties` at the project root (not committed).
+// Without it the app works as before, just without accounts.
 val firebaseProps = Properties().apply {
     val f = rootProject.file("firebase.properties")
     if (f.exists()) f.inputStream().use { load(it) }

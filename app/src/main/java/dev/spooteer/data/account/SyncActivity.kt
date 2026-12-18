@@ -11,7 +11,8 @@ import kotlinx.serialization.Serializable
  * What you listened to, synced between your devices:
  *
  *  - play history (the last 2 days): every play is one entry; entries from all devices are
- *    combined; one you remove (or "Hapus riwayat") is removed everywhere; older entries are
+ *    combined; a play is sent once the song was heard for 10 seconds (until then it is only
+ *    in this device's own history); one you remove (or "Hapus riwayat") is removed everywhere; older entries are
  *    deleted from the account too;
  *  - taste ("Untukmu"): how often each song was played, counted per device and added up, so
  *    3 plays on the phone and 2 on the laptop make 5 everywhere.
@@ -64,6 +65,21 @@ object SyncActivity {
             .take(MAX_HISTORY)
             .map { HistoryEntry(it.t, it.p) }
 
+    /** [history] with this device's plays that weren't heard long enough to be sent ([mine]: its history now). */
+    fun shownHistory(lib: SyncLibrary, mine: List<HistoryEntry>, now: Long): List<HistoryEntry> {
+        val pending = pending(lib, mine, now)
+        return if (pending.isEmpty()) history(lib, now)
+        else (history(lib, now) + pending).sortedWith(compareByDescending<HistoryEntry> { it.playedAt }.thenBy { it.track.id }).take(MAX_HISTORY)
+    }
+
+    /** [plays] with the same plays counted, as this device did when they started. */
+    fun shownPlays(lib: SyncLibrary, mine: List<HistoryEntry>, now: Long): Map<String, PlayStat> =
+        pending(lib, mine, now).filterNot { it.track.video }.sortedBy { it.playedAt }
+            .fold(plays(lib, now)) { all, e -> LocalStore.countPlay(all, e.track, e.playedAt) }
+
+    private fun pending(lib: SyncLibrary, mine: List<HistoryEntry>, now: Long) =
+        mine.filter { !it.heard && now - it.playedAt < KEEP_MS && playKey(it.track.id, it.playedAt) !in lib.history }
+
     /** Play counts of all devices added up; the songs that say most about your taste. */
     fun plays(lib: SyncLibrary, now: Long): Map<String, PlayStat> {
         val all = lib.taste.values.filter { it.count > 0 }.map { PlayStat(it.t, it.count, it.l) }
@@ -79,8 +95,9 @@ object SyncActivity {
      * [joining]: first sign-in here, the play counts this device already has are taken as they
      * are (its history isn't counted again on top).
      *
-     * A play is counted from its new history entry. LibrarySync records within a second of a
-     * play, so the entry is always seen before you could remove it from the history.
+     * A play is counted from its new history entry, once it was heard ([HistoryEntry.heard]).
+     * LibrarySync records within a second of that, so the entry is always seen before you could
+     * remove it from the history.
      */
     fun record(
         lib: SyncLibrary, history: List<HistoryEntry>, plays: Map<String, PlayStat>,
@@ -97,7 +114,7 @@ object SyncActivity {
             if (now - e.playedAt >= KEEP_MS) continue
             val key = playKey(e.track.id, e.playedAt)
             if (!here.add(key)) continue
-            if (key !in hist) {
+            if (key !in hist && e.heard) {
                 hist[key] = SyncPlay(e.track, e.playedAt)
                 changed += SyncKeys.play(key)
                 fresh += e
@@ -127,7 +144,9 @@ object SyncActivity {
             changed += SyncKeys.taste(key)
         }
         if (joining) {
-            for (s in plays.values) count(s.track, s.count, s.lastAt)
+            // (Plays not heard yet are counted when they are.)
+            val later = history.filter { !it.heard && !it.track.video }.groupingBy { it.track.id }.eachCount()
+            for (s in plays.values) (s.count - (later[s.track.id] ?: 0)).let { if (it > 0) count(s.track, it, s.lastAt) }
         } else {
             for (e in fresh) {
                 if (e.track.video) continue // LocalStore doesn't count videos as taste either

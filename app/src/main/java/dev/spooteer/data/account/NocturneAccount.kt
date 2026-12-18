@@ -89,7 +89,7 @@ class NocturneAccount(
             put("email", email.trim()); put("password", password); put("returnSecureToken", true)
         }))
 
-    /** A new account with your name (shown in Nocturne and the dashboard). */
+    /** A new account with your name (shown in Nocturne). */
     suspend fun signUp(email: String, password: String, name: String): AccountState.SignedIn {
         val clean = checkName(name)
         val user = session(identity("accounts:signUp", buildJsonObject {

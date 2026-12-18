@@ -376,7 +376,7 @@ fun ProfileAvatar(photo: ByteArray?, photoUrl: String?, name: String?, size: and
     }
 }
 
-/** Your name and photo, the same on all your devices and in the dashboard. */
+/** Your name and photo, the same on all your devices. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sync: LibrarySync, onDone: () -> Unit) {

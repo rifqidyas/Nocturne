@@ -101,7 +101,10 @@ class PlayerController(context: Context) {
 
     fun currentPositionMs(): Long = if (loaded) engine.positionMs() else _position.value.positionMs
 
+    private val heard = dev.spooteer.data.local.HeardTimer(c.appScope) { c.store.markHeard(it) }
+
     private fun publish() {
+        heard.playing(playWhenReady && loaded && !buffering)
         _ui.value = PlayerUi(
             track = items.getOrNull(index)?.track,
             isPlaying = playWhenReady && loaded && !buffering,
@@ -418,6 +421,7 @@ class PlayerController(context: Context) {
     private fun onTransition(track: Track) {
         c.store.addRecent(track)
         c.store.addHistory(track)
+        heard.song(track.id)
         played.remove(track.id); played.add(track.id)
         if (played.size > 500) played.remove(played.first())
         checkAutoplay()

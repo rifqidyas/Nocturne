@@ -125,8 +125,8 @@ class EmulatorSyncTest {
         // Live change, history and play counts, rename and photo: all through the rules.
         phone.store.addToPlaylist("p1", listOf(song("X")))
         phone.store.toggleLiked(song("L2"))
-        phone.store.addHistory(song("A"), System.currentTimeMillis() - 120_000)
-        laptop.store.addHistory(song("A"))
+        phone.store.addHistory(song("A"), System.currentTimeMillis() - 120_000); phone.store.markHeard(song("A").id)
+        laptop.store.addHistory(song("A")); laptop.store.markHeard(song("A").id)
         eventually("arrived") {
             laptop.songs("Santai")?.contains("X") == true && laptop.store.state.value.liked.size == 2 &&
                 laptop.store.state.value.plays["yt:A"]?.count == 2 && phone.store.state.value.plays["yt:A"]?.count == 2

@@ -39,7 +39,7 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 
-/** What the Nocturne dashboard shows about a device. */
+/** What the account keeps about a device. */
 data class DeviceInfo(val platform: String, val name: String, val version: String)
 
 sealed interface SyncStatus {
@@ -83,7 +83,7 @@ class LibrarySync(
     private val account: NocturneAccount,
     private val db: AccountDatabase,
     plain: PlainStore,
-    /** This device as shown in the Nocturne dashboard: platform ("Android" / "Windows"), name, app version. */
+    /** This device as kept in the account: platform ("Android" / "Windows"), name, app version. */
     private val device: DeviceInfo = DeviceInfo("?", "?", "?"),
     /** Waits after 1, 2, 3… failures in a row (shorter in tests). */
     private val retryDelays: List<Long> = listOf(5_000L, 15_000L, 30_000L, 60_000L, 5 * 60_000L),
@@ -423,7 +423,7 @@ class LibrarySync(
         )
     }
 
-    /** Changes your name on every device (and in the dashboard). Needs a connection. */
+    /** Changes your name on every device. Needs a connection. */
     suspend fun setName(name: String) {
         val uid = account.signedIn?.uid ?: throw AccountException(tr("Belum masuk", "Not signed in"), "SIGNED_OUT")
         val clean = NocturneAccount.checkName(name)
@@ -521,8 +521,8 @@ class LibrarySync(
     @Volatile private var reportedAt = 0L
 
     /**
-     * Your profile and this device (platform, name, Nocturne version, last active) for the
-     * dashboard: once per app start and then at most hourly. Written without touching "stamp",
+     * Your profile and this device (platform, name, Nocturne version, last active), kept
+     * with the account: once per app start and then at most hourly. Written without touching "stamp",
      * so other devices aren't woken up for it.
      */
     private suspend fun reportDevice(uid: String) {
@@ -583,8 +583,8 @@ class LibrarySync(
             val playlists = SyncProjection.playlists(merged).map { p -> old[p.id]?.takeIf { it == p } ?: p }
                 .let { if (it == s.playlists) s.playlists else it }
             val liked = SyncProjection.liked(merged).let { if (it == s.liked) s.liked else it }
-            val history = SyncActivity.history(merged, now).let { if (it == s.playHistory) s.playHistory else it }
-            val plays = SyncActivity.plays(merged, now).let { if (it == s.plays) s.plays else it }
+            val history = SyncActivity.shownHistory(merged, s.playHistory, now).let { if (it == s.playHistory) s.playHistory else it }
+            val plays = SyncActivity.shownPlays(merged, s.playHistory, now).let { if (it == s.plays) s.plays else it }
             val ok = store.tryUpdate { cur ->
                 when {
                     cur.playlists !== s.playlists || cur.liked !== s.liked || cur.playHistory !== s.playHistory || cur.plays !== s.plays -> null
