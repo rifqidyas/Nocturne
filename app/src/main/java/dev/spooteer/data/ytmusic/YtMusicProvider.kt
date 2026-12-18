@@ -14,13 +14,15 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
+import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory as F
 import java.util.concurrent.ConcurrentHashMap
 
 /** Search filters, by YouTube Music's (English) chip names. */
-enum class SearchFilter(val chip: String) {
-    SONGS("Songs"), VIDEOS("Videos"), ALBUMS("Albums"), ARTISTS("Artists"), PLAYLISTS("Community playlists"),
+enum class SearchFilter(val chip: String, /** The same in the older provider. */ val legacy: String) {
+    SONGS("Songs", F.MUSIC_SONGS), VIDEOS("Videos", F.MUSIC_VIDEOS), ALBUMS("Albums", F.MUSIC_ALBUMS), ARTISTS("Artists", F.MUSIC_ARTISTS),
+    PLAYLISTS("Community playlists", F.MUSIC_PLAYLISTS),
     /** YouTube Music's own curated playlists (proper cover art). */
-    FEATURED("Featured playlists"),
+    FEATURED("Featured playlists", F.MUSIC_PLAYLISTS),
 }
 
 /**
@@ -180,8 +182,10 @@ class YtMusicProvider(
             }
             SearchPage(results, YtmParser.continuation(root)?.takeIf { !results.isEmpty })
         }
-        // First page: fall back to the old NewPipe search. Later pages: let the screen offer a retry.
-        return if (continuation == null) attempt.getOrElse { SearchPage(legacy.search(query), null) } else attempt.getOrThrow()
+        // First page: fall back to the old NewPipe search (if that fails too, the error is thrown:
+        // a song must never count as missing because it couldn't be asked for). Later pages: let
+        // the screen offer a retry.
+        return if (continuation == null) attempt.getOrElse { SearchPage(legacy.searchOne(query, filter.legacy), null) } else attempt.getOrThrow()
     }
 
     private fun toResults(items: List<YtmItem>): SearchResults {
@@ -280,10 +284,13 @@ class YtMusicProvider(
     }
 
     /** Title, artist, album and length of one recording. */
-    suspend fun songInfo(videoId: String): Track? = runCatching {
+    suspend fun songInfo(videoId: String): Track? = runCatching { askSongInfo(videoId) }.getOrNull()
+
+    /** [songInfo] with errors thrown; null: YouTube doesn't have it. */
+    suspend fun askSongInfo(videoId: String): Track? {
         val root = api.post("next", mapOf("videoId" to InnerTube.str(videoId), "isAudioOnly" to InnerTube.bool(true)))
-        YtmParser.panelTracks(root).firstOrNull { it.id == Track.YT + videoId }
-    }.getOrNull()
+        return YtmParser.panelTracks(root).firstOrNull { it.id == Track.YT + videoId }
+    }
 
     private fun artistRef(id: String, name: String) = CollectionRef(YtmParser.PREFIX + id, CollectionType.ARTIST.name, name, dev.spooteer.i18n.tr("Artis", "Artist"))
     private fun albumRef(id: String, title: String) = CollectionRef(YtmParser.PREFIX + id, CollectionType.ALBUM.name, title, "Album")

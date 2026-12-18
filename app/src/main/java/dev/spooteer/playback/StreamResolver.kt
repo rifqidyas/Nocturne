@@ -23,7 +23,7 @@ class StreamResolver(private val c: AppContainer) {
     fun resolveDataSpec(spec: DataSpec): DataSpec {
         val uri = spec.uri
         if (uri.scheme != SCHEME) return spec
-        val trackId = uri.lastPathSegment ?: throw IOException("Bad track uri $uri")
+        val trackId = uri.lastPathSegment ?: throw IOException("Bad track uri $uri", IllegalArgumentException())
         val hq = uri.getQueryParameter("q") != "std"
         val video = uri.getQueryParameter("part") == PART_VIDEO
         return fullSpeed(spec.withUri(Uri.parse(resolve(trackId, hq, video, uri.getQueryParameter(VIDEO_ID)).url)))
@@ -68,7 +68,7 @@ class StreamResolver(private val c: AppContainer) {
 
     private fun fallbackTrack(id: String): Track {
         if (id.startsWith(Track.YT)) return Track(id, "", emptyList())
-        throw IOException(dev.spooteer.i18n.tr("Metadata lagu tidak ditemukan", "Song details not found") + " ($id)")
+        throw IOException(dev.spooteer.i18n.tr("Metadata lagu tidak ditemukan", "Song details not found") + " ($id)", NoSuchElementException())
     }
 
     companion object {

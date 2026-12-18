@@ -22,6 +22,8 @@ class NewPipeDownloader(private val client: OkHttpClient) : Downloader() {
         }
         client.newCall(builder.build()).execute().use { resp ->
             if (resp.code == 429) throw ReCaptchaException("reCaptcha challenge requested", request.url())
+            // Overloaded: said plainly, instead of an "unreadable page" that looks like a broken song.
+            if (resp.code >= 500) throw dev.spooteer.data.source.YouTubeHttpException(resp.code)
             return Response(
                 resp.code,
                 resp.message,

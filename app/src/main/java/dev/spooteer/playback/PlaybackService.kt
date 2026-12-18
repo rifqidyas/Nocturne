@@ -29,13 +29,14 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.spooteer.AppContainer
 import dev.spooteer.MainActivity
+import androidx.media3.datasource.HttpDataSource
+import dev.spooteer.data.source.Trouble
 import dev.spooteer.data.log.AppLog
 import dev.spooteer.data.log.LogArea
 import dev.spooteer.data.log.logName
 import dev.spooteer.R
 import dev.spooteer.container
 import dev.spooteer.data.model.Track
-import dev.spooteer.data.youtube.NotOnYouTubeMusic
 import dev.spooteer.playback.QueueItems.asVideo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -63,7 +64,7 @@ class PlaybackService : MediaSessionService() {
 
     /** [focus]: handles audio focus and "headphones unplugged" (only the player you hear in the end). */
     private fun buildPlayer(focus: Boolean): ExoPlayer = ExoPlayer.Builder(this)
-        .setMediaSourceFactory(SpooteerMediaSourceFactory(c.playerDataSourceFactory))
+        .setMediaSourceFactory(SpooteerMediaSourceFactory(c.playerDataSourceFactory).setLoadErrorHandlingPolicy(LoadRetries))
         // Start playing after 1 s of audio instead of 2.5 s: songs begin sooner.
         .setLoadControl(
             DefaultLoadControl.Builder()
@@ -140,6 +141,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun listener() = object : Player.Listener {
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+            c.playbackMessage = null
             item?.mediaId?.let { id ->
                 c.findTrack(id)?.let { t ->
                     c.store.addRecent(t)
@@ -154,7 +156,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying) { recovery.onPlaying(); stopWaiting() }
+            if (isPlaying) { recovery.onPlaying(); stopWaiting(); c.playbackMessage = null }
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -167,22 +169,30 @@ class PlaybackService : MediaSessionService() {
             // The song that failed: usually the current one, but it can be the next one being preloaded.
             val index = failedIndex(player, error)
             val item = player.getMediaItemAt(index)
-            val network = PlaybackRecovery.isNetworkProblem(error.errorCode, error.cause, PlaybackRecovery.isOnline(this@PlaybackService))
+            val online = PlaybackRecovery.isOnline(this@PlaybackService)
+            val trouble = PlaybackRecovery.trouble(error.errorCode, error.cause, online, httpCode(error))
             val next = player.currentTimeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
-            c.resolver.invalidate(item.mediaId) // the stream URL may have expired either way
-            val notOnYouTube = generateSequence(error.cause) { it.cause }.take(12).any { it is NotOnYouTubeMusic }
-            val action = recovery.onError(item.mediaId, network, hasNext = next != C.INDEX_UNSET, notOnYouTube = notOnYouTube)
+            // The stream URL may have expired. (Not when only the connection broke: looking it up
+            // again costs more than the piece of the song that is missing.)
+            if (trouble != Trouble.CONNECTION) c.resolver.invalidate(item.mediaId)
+            val notOnYouTube = trouble == Trouble.MISSING
+            val action = recovery.onError(item.mediaId, trouble.passes, hasNext = next != C.INDEX_UNSET, notOnYouTube = notOnYouTube)
             val name = c.findTrack(item.mediaId)?.logName ?: item.mediaId
             when (action) {
                 PlaybackRecovery.Action.RETRY -> AppLog.warn(LogArea.PLAYBACK, tr("Lagu dicoba lagi: ", "Trying the song again: ") + name, error)
-                PlaybackRecovery.Action.WAIT_FOR_NETWORK -> AppLog.warn(LogArea.PLAYBACK, tr("Menunggu internet untuk ", "Waiting for internet to play ") + name, error)
+                PlaybackRecovery.Action.WAIT_FOR_NETWORK -> AppLog.warn(LogArea.PLAYBACK, (if (trouble == Trouble.BUSY) tr("YouTube sibuk, menunggu untuk ", "YouTube is busy, waiting to play ") else tr("Menunggu internet untuk ", "Waiting for internet to play ")) + name, error)
                 PlaybackRecovery.Action.SKIP -> AppLog.error(LogArea.PLAYBACK, tr("Lagu dilewati: ", "Song skipped: ") + name, error)
                 PlaybackRecovery.Action.STOP -> AppLog.error(LogArea.PLAYBACK, tr("Lagu gagal diputar: ", "Song couldn't play: ") + name, error)
             }
             when (action) {
                 PlaybackRecovery.Action.RETRY -> {
                     if (index != player.currentMediaItemIndex) player.seekTo(index, 0)
-                    player.prepare()
+                    retryJob?.cancel()
+                    retryJob = scope.launch {
+                        delay(recovery.retryInMs)
+                        // Not if another song was chosen meanwhile (that one starts by itself).
+                        if (player.currentMediaItem?.mediaId == item.mediaId && player.playbackState == Player.STATE_IDLE) player.prepare()
+                    }
                 }
                 PlaybackRecovery.Action.WAIT_FOR_NETWORK -> {
                     if (index != player.currentMediaItemIndex) player.seekTo(index, 0)
@@ -196,8 +206,17 @@ class PlaybackService : MediaSessionService() {
                 }
                 PlaybackRecovery.Action.STOP -> player.pause() // keeps the error visible; no racing through the list
             }
+            // (After the change above: another song coming up clears it.)
+            c.playbackMessage = when (action) {
+                PlaybackRecovery.Action.RETRY, PlaybackRecovery.Action.WAIT_FOR_NETWORK -> trouble.waitingText(online)
+                PlaybackRecovery.Action.SKIP -> null
+                PlaybackRecovery.Action.STOP -> if (notOnYouTube) tr("Lagu ini tidak ada di YouTube Music", "This song isn't on YouTube Music") else tr("Lagu ini tidak bisa diputar", "This song can't be played")
+            }
         }
     }
+
+    private fun httpCode(e: PlaybackException): Int? =
+        generateSequence(e.cause) { it.cause }.take(12).filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
 
     private fun failedIndex(player: ExoPlayer, error: PlaybackException): Int {
         val uid = (error as? ExoPlaybackException)?.mediaPeriodId?.periodUid ?: return player.currentMediaItemIndex
@@ -211,30 +230,38 @@ class PlaybackService : MediaSessionService() {
 
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var waitJob: Job? = null
+    private var retryJob: Job? = null
 
     /**
-     * Keep the song and its position; resume as soon as the internet is back
-     * (network callback), and also try every 10 s in case the network looked
-     * fine but YouTube wasn't reachable. Gives up after 15 minutes (stays paused).
+     * Keep the song and its position, and try again: soon at first, then every 30 s (see
+     * [Trouble.waitMs]), and at once when the internet comes back. Gives up after 15 minutes
+     * (stays paused).
      */
     private fun waitForNetwork(player: ExoPlayer) {
         if (waitJob?.isActive == true) return
         val cm = getSystemService(ConnectivityManager::class.java)
         if (networkCallback == null && cm != null) {
             val cb = object : ConnectivityManager.NetworkCallback() {
+                // Called for every change of the signal too: only "it works again" counts.
+                private var worked: Boolean? = null
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                    if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) scope.launch { resumeIfWaiting(player) }
+                    val works = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    if (works && worked == false) scope.launch { resumeIfWaiting(player) }
+                    worked = works
                 }
+                override fun onLost(network: Network) { worked = false }
             }
             runCatching { cm.registerDefaultNetworkCallback(cb) }.onSuccess { networkCallback = cb }
         }
         waitJob = scope.launch {
             val until = System.currentTimeMillis() + 15 * 60_000L
+            var attempt = 0
             while (System.currentTimeMillis() < until) {
-                delay(10_000)
+                delay(Trouble.waitMs(attempt++))
                 resumeIfWaiting(player)
             }
-            stopWaiting()
+            c.playbackMessage = tr("Internet belum kembali. Tekan putar untuk mencoba lagi.", "The internet isn't back yet. Press play to try again.")
+            player.pause() // also stops waiting
         }
     }
 
@@ -245,6 +272,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun stopWaiting() {
+        retryJob?.cancel()
         waitJob?.cancel()
         waitJob = null
         networkCallback?.let { cb -> runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(cb) } }

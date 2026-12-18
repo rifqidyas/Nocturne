@@ -6,12 +6,7 @@ import android.net.NetworkCapabilities
 import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import java.io.InterruptedIOException
-import java.net.ConnectException
-import java.net.NoRouteToHostException
-import java.net.SocketException
-import java.net.UnknownHostException
-import javax.net.ssl.SSLException
+import dev.spooteer.data.source.Trouble
 
 /**
  * What to do after a playback error. Pure logic (no Android), so it is unit-tested.
@@ -22,9 +17,10 @@ import javax.net.ssl.SSLException
  * like shuffle. It also forgot each song's YouTube match on the first error, so the
  * song could come back as a different video.
  *
- * Now: a network problem never skips and never forgets the match: the current song
- * waits (same position) and continues when the connection is back. Only a broken
- * song (online, fails twice) is skipped, and at most [maxSkips] in a row.
+ * Now: trouble that passes (slow, cut off or no internet, a busy YouTube) never skips and never
+ * forgets the match: the current song waits (same position) and is tried again, soon at first and
+ * then less often. Only a broken song is skipped, after [Trouble.SONG_RETRIES] more tries, and at
+ * most [maxSkips] in a row.
  */
 class PlaybackRecovery(private val maxSkips: Int = 3) {
     enum class Action {
@@ -39,7 +35,12 @@ class PlaybackRecovery(private val maxSkips: Int = 3) {
     }
 
     private var retriedFor: String? = null
+    private var retries = 0
     private var skipsInARow = 0
+
+    /** After [Action.RETRY]: how long to wait first. */
+    var retryInMs = 0L
+        private set
 
     /** True while a song is paused waiting for the connection. */
     var waitingForNetwork = false
@@ -58,8 +59,10 @@ class PlaybackRecovery(private val maxSkips: Int = 3) {
             skipsInARow++
             return Action.SKIP
         }
-        if (retriedFor != itemId) {
-            retriedFor = itemId
+        if (retriedFor != itemId) { retriedFor = itemId; retries = 0 }
+        if (retries < Trouble.SONG_RETRIES) {
+            retryInMs = if (retries == 0) 0 else Trouble.waitMs(retries)
+            retries++
             return Action.RETRY
         }
         retriedFor = null
@@ -87,14 +90,13 @@ class PlaybackRecovery(private val maxSkips: Int = 3) {
             PlaybackException.ERROR_CODE_TIMEOUT,
         )
 
-        /** Signal lost / too weak, as opposed to a song that can't be played. */
-        fun isNetworkProblem(errorCode: Int, cause: Throwable?, online: Boolean): Boolean {
-            if (!online || errorCode in NETWORK_CODES) return true
-            return generateSequence(cause) { it.cause }.take(12).any {
-                it is UnknownHostException || it is ConnectException || it is NoRouteToHostException ||
-                    it is SocketException || it is SSLException ||
-                    // SocketTimeoutException is an InterruptedIOException too.
-                    it is InterruptedIOException
+        /** Why the player stopped. [httpCode]: the audio server's answer, if it was one. */
+        fun trouble(errorCode: Int, cause: Throwable?, online: Boolean, httpCode: Int? = null): Trouble {
+            val t = if (httpCode != null) Trouble.ofHttp(httpCode) else Trouble.of(cause)
+            return when {
+                t != Trouble.SONG && t != Trouble.MISSING -> t
+                !online || errorCode in NETWORK_CODES -> Trouble.CONNECTION
+                else -> t
             }
         }
 

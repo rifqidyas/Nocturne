@@ -3,6 +3,7 @@ package dev.spooteer.playback
 import dev.spooteer.AppContainer
 import dev.spooteer.data.local.replaceFile
 import dev.spooteer.data.model.Track
+import dev.spooteer.data.source.YouTubeHttpException
 import dev.spooteer.data.youtube.NewPipeDownloader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -138,14 +139,15 @@ class AudioFiles(
                 val stop = coroutineContext[Job]?.invokeOnCompletion { call.cancel() }
                 try {
                     call.execute().use { resp ->
-                        if (resp.code != 206) throw IOException("HTTP ${resp.code}")
+                        if (resp.code != 206) throw YouTubeHttpException(resp.code)
                         val input = resp.body?.byteStream() ?: throw IOException("empty response")
                         val buf = ByteArray(64 * 1024)
                         while (pos <= end) {
                             coroutineContext.ensureActive()
                             val n = input.read(buf, 0, minOf(buf.size.toLong(), end - pos + 1).toInt())
                             if (n < 0) break
-                            channel.write(ByteBuffer.wrap(buf, 0, n), pos)
+                            // (A full disk isn't a bad connection.)
+                            try { channel.write(ByteBuffer.wrap(buf, 0, n), pos) } catch (e: IOException) { throw java.nio.file.FileSystemException("stream", null, e.message) }
                             pos += n
                             onBytes(n)
                         }
@@ -171,7 +173,7 @@ class AudioFiles(
         c.http.newCall(req).execute().use { resp ->
             // "Content-Range: bytes 0-0/3725776"
             return resp.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()?.takeIf { it > 0 }
-                ?: throw IOException("unknown size (HTTP ${resp.code})")
+                ?: throw YouTubeHttpException(resp.code)
         }
     }
 

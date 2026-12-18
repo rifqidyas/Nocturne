@@ -116,11 +116,12 @@ class PlayerController(private val context: Context) {
             queueAuto = auto,
             queueIndex = mc.currentMediaItemIndex,
             upcoming = upcoming,
-            error = mc.playerError?.let { e ->
+            error = mc.playerError?.let {
                 // No signal (driving, tunnel): the service keeps the song and resumes it by itself.
                 if (!PlaybackRecovery.isOnline(context)) dev.spooteer.i18n.tr("Menunggu sinyal internet… lagu dilanjutkan otomatis", "Waiting for internet… the song will continue by itself")
-                else dev.spooteer.i18n.tr("Gagal memutar: ", "Can't play: ") + e.message
-            },
+                else c.playbackMessage ?: dev.spooteer.i18n.tr("Lagu ini tidak bisa diputar", "This song can't be played")
+                // Trying again: the reason stays visible until the song plays.
+            } ?: c.playbackMessage?.takeIf { mc.playbackState == Player.STATE_BUFFERING },
             showingVideo = item?.asVideo == true,
         )
         if (next != old) _ui.value = next

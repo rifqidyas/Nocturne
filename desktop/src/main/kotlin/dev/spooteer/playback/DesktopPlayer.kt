@@ -3,12 +3,12 @@ package dev.spooteer.playback
 import dev.spooteer.data.log.LogArea
 import dev.spooteer.data.log.logName
 import dev.spooteer.data.log.AppLog
+import dev.spooteer.data.source.Trouble
 import android.content.Context
 import androidx.media3.common.Player
 import dev.spooteer.container
 import dev.spooteer.data.local.PropertiesFile
 import dev.spooteer.data.model.Track
-import dev.spooteer.data.youtube.NotOnYouTubeMusic
 import dev.spooteer.i18n.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -66,6 +66,10 @@ class PlayerController(context: Context) {
     private var loadJob: Job? = null
     private var waitJob: Job? = null
     private var failuresInRow = 0
+    /** The song being tried again, how often so far, and since when. */
+    private var failedTrack: String? = null
+    private var attempts = 0
+    private var failedSince = 0L
 
     private val _ui = MutableStateFlow(PlayerUi())
     val ui: StateFlow<PlayerUi> = _ui.asStateFlow()
@@ -323,7 +327,8 @@ class PlayerController(context: Context) {
      * Fetch the current song's audio (cached / downloaded files are instant) and play it.
      * [fadeMs] > 0: crossfade from the song playing now ([file] is then already fetched).
      */
-    private fun startCurrent(startMs: Long, fadeMs: Long = 0, file: File? = null) {
+    /** [again]: the same song after it failed to load (not a new play). */
+    private fun startCurrent(startMs: Long, fadeMs: Long = 0, file: File? = null, again: Boolean = false) {
         val item = items.getOrNull(index) ?: return
         val track = item.track
         loadJob?.cancel()
@@ -334,9 +339,9 @@ class PlayerController(context: Context) {
         else engine.stop()
         loaded = false
         buffering = true
-        error = null
+        if (!again) error = null
         _position.value = PlayerPosition(startMs, track.durationMs.takeIf { it > 0 } ?: 0)
-        onTransition(track)
+        if (!again) onTransition(track)
         publish()
         loadJob = c.appScope.launch {
             val result = if (file != null) Result.success(file)
@@ -345,7 +350,7 @@ class PlayerController(context: Context) {
             result.onSuccess { f ->
                 engine.load(f, startMs, playWhenReady, object : AudioEngine.Listener {
                     override fun onReady(durationMs: Long) = onMain {
-                        loaded = true; buffering = false; failuresInRow = 0
+                        loaded = true; buffering = false; failuresInRow = 0; failedTrack = null; error = null
                         _position.value = PlayerPosition(startMs, durationMs)
                         publish()
                         watchForCrossfade(track)
@@ -434,36 +439,44 @@ class PlayerController(context: Context) {
     }
 
     /**
-     * No internet: keep the song and retry every 10 s (up to 15 minutes) while you still want
-     * it to play. Any other problem: skip to the next song, but stop after 3 failures in a row.
+     * Trouble that passes (slow, cut off or no internet, a busy YouTube): keep the song and try it
+     * again, soon at first, then every 30 s, for up to 15 minutes while you still want it to play.
+     * A song that can't be played is tried once more and then skipped, at most 3 in a row.
      */
     private fun failed(track: Track, e: Throwable) {
         if (e is kotlinx.coroutines.CancellationException) return
         buffering = false
         loaded = false
-        c.resolver.invalidate(track.id)
-        val chain = generateSequence(e) { it.cause }.take(12).toList()
-        val network = chain.any { it is java.net.UnknownHostException || it is java.net.ConnectException || it is java.net.SocketTimeoutException || it is java.net.NoRouteToHostException }
-        val notOnYouTube = chain.any { it is NotOnYouTubeMusic }
-        if (network && playWhenReady) {
-            AppLog.warn(LogArea.PLAYBACK, tr("Menunggu internet untuk ", "Waiting for internet to play ") + track.logName, e)
-            error = tr("Menunggu sinyal internet… lagu dilanjutkan otomatis", "Waiting for internet… the song will continue by itself")
+        val trouble = Trouble.of(e)
+        if (trouble != Trouble.CONNECTION) c.resolver.invalidate(track.id)
+        if (failedTrack != track.id) { failedTrack = track.id; attempts = 0; failedSince = System.currentTimeMillis() }
+        val again = if (trouble.passes) System.currentTimeMillis() - failedSince < 15 * 60_000L else trouble == Trouble.SONG && attempts == 0
+        if (again && playWhenReady) {
+            AppLog.warn(LogArea.PLAYBACK, when (trouble) {
+                Trouble.CONNECTION -> tr("Menunggu internet untuk ", "Waiting for internet to play ")
+                Trouble.BUSY -> tr("YouTube sibuk, menunggu untuk ", "YouTube is busy, waiting to play ")
+                else -> tr("Lagu dicoba lagi: ", "Trying the song again: ")
+            } + track.logName, e)
+            error = trouble.waitingText()
             publish()
             val resumeAt = _position.value.positionMs
+            val wait = Trouble.waitMs(if (trouble.passes) attempts else 1)
+            attempts++
             waitJob = c.appScope.launch {
-                val until = System.currentTimeMillis() + 15 * 60_000L
-                while (System.currentTimeMillis() < until) {
-                    delay(10_000)
-                    if (!playWhenReady) return@launch
-                    if (items.getOrNull(index)?.track?.id == track.id) { startCurrent(resumeAt); return@launch }
-                }
+                delay(wait)
+                if (playWhenReady && items.getOrNull(index)?.track?.id == track.id) startCurrent(resumeAt, again = true)
             }
             return
         }
-        error = tr("Gagal memutar: ", "Can't play: ") + (e.message ?: "")
-        failuresInRow++
-        if (!notOnYouTube) c.store.forgetMatch(track.id)
-        if (failuresInRow < 3 && index + 1 < items.size && playWhenReady) {
+        failedTrack = null
+        error = when (trouble) {
+            Trouble.MISSING -> tr("Lagu ini tidak ada di YouTube Music", "This song isn't on YouTube Music")
+            Trouble.SONG -> tr("Lagu ini tidak bisa diputar", "This song can't be played")
+            else -> tr("Internet belum kembali. Tekan putar untuk mencoba lagi.", "The internet isn't back yet. Press play to try again.")
+        }
+        if (!trouble.passes) failuresInRow++
+        if (trouble == Trouble.SONG) c.store.forgetMatch(track.id)
+        if (!trouble.passes && failuresInRow < 3 && index + 1 < items.size && playWhenReady) {
             AppLog.error(LogArea.PLAYBACK, tr("Lagu dilewati: ", "Song skipped: ") + track.logName, e)
             publish()
             index++

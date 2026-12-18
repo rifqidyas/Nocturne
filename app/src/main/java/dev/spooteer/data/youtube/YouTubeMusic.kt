@@ -179,20 +179,27 @@ class YouTubeMusicMetadataProvider : MetadataProvider {
         null
     }
 
+    /** Everything at once. Parts that fail are left out; if nothing could be asked, the error is thrown (not "no results"). */
     override suspend fun search(query: String): SearchResults = coroutineScope {
-        val songs = async { runCatching { searchItems(query, F.MUSIC_SONGS) }.getOrDefault(emptyList()) }
-        val videos = async { runCatching { searchItems(query, F.MUSIC_VIDEOS) }.getOrDefault(emptyList()) }
-        val albums = async { runCatching { searchItems(query, F.MUSIC_ALBUMS) }.getOrDefault(emptyList()) }
-        val playlists = async { runCatching { searchItems(query, F.MUSIC_PLAYLISTS) }.getOrDefault(emptyList()) }
-        val artists = async { runCatching { searchItems(query, F.MUSIC_ARTISTS) }.getOrDefault(emptyList()) }
-        SearchResults(
+        val parts = SEARCH_KINDS.map { kind -> async { runCatching { searchOne(query, kind) } } }.awaitAll()
+        if (parts.all { it.isFailure }) throw parts.first().exceptionOrNull()!!
+        parts.mapNotNull { it.getOrNull() }.fold(SearchResults()) { a, b ->
+            SearchResults(a.tracks + b.tracks, a.videos + b.videos, a.albums + b.albums, a.artists + b.artists, a.playlists + b.playlists)
+        }
+    }
+
+    /** One category only. Errors are thrown: "couldn't ask" is something else than "doesn't exist". */
+    suspend fun searchOne(query: String, kind: String): SearchResults {
+        val items = searchItems(query, kind)
+        val streams = items.filterIsInstance<StreamInfoItem>(); val lists = items.filterIsInstance<PlaylistInfoItem>()
+        return when (kind) {
             // Song results are audio-only "song" versions; official videos are listed separately.
-            tracks = songs.await().filterIsInstance<StreamInfoItem>().map { it.toTrack(forceVideo = false) },
-            videos = videos.await().filterIsInstance<StreamInfoItem>().map { it.toTrack(forceVideo = true) },
-            albums = albums.await().filterIsInstance<PlaylistInfoItem>().map { it.toRef(CollectionType.ALBUM) },
-            playlists = playlists.await().filterIsInstance<PlaylistInfoItem>().map { it.toRef(CollectionType.PLAYLIST) },
-            artists = artists.await().filterIsInstance<ChannelInfoItem>().map { it.toRef() },
-        )
+            F.MUSIC_SONGS -> SearchResults(tracks = streams.map { it.toTrack(forceVideo = false) })
+            F.MUSIC_VIDEOS -> SearchResults(videos = streams.map { it.toTrack(forceVideo = true) })
+            F.MUSIC_ALBUMS -> SearchResults(albums = lists.map { it.toRef(CollectionType.ALBUM) })
+            F.MUSIC_ARTISTS -> SearchResults(artists = items.filterIsInstance<ChannelInfoItem>().map { it.toRef() })
+            else -> SearchResults(playlists = lists.map { it.toRef(CollectionType.PLAYLIST) })
+        }
     }
 
     override suspend fun collection(ref: CollectionRef): CollectionDetail = withContext(Dispatchers.IO) {
@@ -215,6 +222,8 @@ class YouTubeMusicMetadataProvider : MetadataProvider {
     }
 
     companion object {
+        private val SEARCH_KINDS = listOf(F.MUSIC_SONGS, F.MUSIC_VIDEOS, F.MUSIC_ALBUMS, F.MUSIC_PLAYLISTS, F.MUSIC_ARTISTS)
+
         val HOME_QUERIES = listOf(
             "Lagi hits" to "top hits indonesia",
             "Pop Indonesia" to "lagu pop indonesia terbaru",

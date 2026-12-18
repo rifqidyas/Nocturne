@@ -6,6 +6,7 @@ import dev.spooteer.data.log.logName
 import dev.spooteer.data.log.AppLog
 import dev.spooteer.data.local.LocalStore
 import dev.spooteer.data.model.Track
+import dev.spooteer.data.source.Trouble
 import dev.spooteer.data.ytmusic.SearchFilter
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -101,7 +102,8 @@ class TrackMatcher(
     /** YouTube Music's results change from day to day: a match made before still counts if it passes today's rules. */
     private suspend fun earlier(t: Track): MatchScoring.Scored? {
         val id = store.state.value.matches[t.id] ?: return null
-        return runCatching { lookup(id) }.getOrNull()?.let { MatchScoring.score(t, it, 0) }?.takeIf { it.accepted }
+        val found = runCatching { lookup(id) }.getOrElse { if (Trouble.of(it).passes) throw it else null }
+        return found?.let { MatchScoring.score(t, it, 0) }?.takeIf { it.accepted }
     }
 
     /** Your own choice from the candidate list (kept even when the rules change). */
@@ -114,8 +116,9 @@ class TrackMatcher(
          * 3: never a karaoke, cover or sped-up version, whatever its length; artists that can be
          *    compared are, also when the title is in another script; the artist's own release with
          *    a slightly other length rather than nothing.
+         * 4: same rules; songs wrongly marked missing on a bad connection are looked for again.
          */
-        const val RULES_VERSION = 3
+        const val RULES_VERSION = 4
     }
 
     /**

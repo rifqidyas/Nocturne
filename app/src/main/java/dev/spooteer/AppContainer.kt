@@ -135,7 +135,7 @@ class AppContainer(private val context: Context) {
         dev.spooteer.data.match.TrackMatcher(
             search = { q, filter -> youtubeMusic.searchPage(q, filter, null).results.let { it.tracks + it.videos } },
             store = store,
-            lookup = { id -> youtubeMusic.songInfo(id) },
+            lookup = { id -> youtubeMusic.askSongInfo(id) },
         )
     }
 
@@ -192,6 +192,9 @@ class AppContainer(private val context: Context) {
     /** Tracks the UI handed to the player, so the service can resolve them. */
     val trackRegistry = java.util.concurrent.ConcurrentHashMap<String, Track>()
     fun findTrack(id: String): Track? = trackRegistry[id] ?: store.findTrack(id)
+
+    /** What the player says about the song that isn't playing now (slow internet, can't be played); null while it plays. */
+    @Volatile var playbackMessage: String? = null
 
     val resolver by lazy { StreamResolver(this) }
 

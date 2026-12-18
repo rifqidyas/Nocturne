@@ -219,8 +219,10 @@ class LocalStore(context: Context) {
      */
     fun upgradeMatchRules(version: Int): Boolean {
         if (_state.value.matchVersion >= version) return false
+        // (Version 4 has the rules of 3: what was found then is still right.)
+        val sameRules = _state.value.matchVersion == 3 && version == 4
         update { s ->
-            s.copy(verifiedMatches = s.verifiedMatches.intersect(s.manualMatches), unavailable = emptySet(), matchVersion = version)
+            s.copy(verifiedMatches = if (sameRules) s.verifiedMatches else s.verifiedMatches.intersect(s.manualMatches), unavailable = emptySet(), matchVersion = version)
         }
         return true
     }

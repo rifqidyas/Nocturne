@@ -105,7 +105,7 @@ class InnerTube(
                 }
                 // Too many requests: wait a little and try once more, then give up (caller falls back).
                 code == 429 && attempt == 0 -> { attempt++; delay(1500) }
-                else -> throw IOException("YouTube Music HTTP $code")
+                else -> throw dev.spooteer.data.source.YouTubeHttpException(code)
             }
         }
         @Suppress("UNREACHABLE_CODE") error("unreachable")
