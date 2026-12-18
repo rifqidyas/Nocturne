@@ -87,6 +87,8 @@ data class LocalState(
     val downloadGroups: List<DownloadGroup> = emptyList(),
     /** Long-term listening taste (not limited to 2 days like the history): drives Home's "Untukmu". */
     val plays: Map<String, PlayStat> = emptyMap(),
+    /** Imported playlists as they were on Spotify at the last check, by playlist id. */
+    val spotify: Map<String, dev.spooteer.data.spotify.SpotifySnapshot> = emptyMap(),
     /** How each playlist / Liked songs is ordered ("TITLE", "DURATION:desc" …), by collection id. */
     val trackSorts: Map<String, String> = emptyMap(),
 )
@@ -249,7 +251,41 @@ class LocalStore(context: Context) {
         s.copy(playlists = listOf(merged) + s.playlists.filterNot { it.id == p.id })
     }
 
-    fun deletePlaylist(id: String) = update { s -> s.copy(playlists = s.playlists.filterNot { it.id == id }) }
+    fun deletePlaylist(id: String) = update { s -> s.copy(playlists = s.playlists.filterNot { it.id == id }, spotify = s.spotify - id) }
+
+    // ---- Playlists that follow Spotify ------------------------------------------------
+
+    /** Imported, or "Perbarui dari Spotify": exactly Spotify's songs (plus the ones you added here). */
+    fun saveSpotify(p: dev.spooteer.data.model.LocalPlaylist, now: Long = System.currentTimeMillis()) {
+        savePlaylist(p)
+        update { s -> s.copy(spotify = s.spotify + (p.id to dev.spooteer.data.spotify.SpotifySnapshot(p.tracks.map { it.id }.distinct(), now))) }
+    }
+
+    /** Applies what changed on Spotify since the last check; null when the playlist is gone here. */
+    fun followSpotify(p: dev.spooteer.data.model.LocalPlaylist, now: Long = System.currentTimeMillis()): dev.spooteer.data.spotify.SpotifySync.Result? {
+        var result: dev.spooteer.data.spotify.SpotifySync.Result? = null
+        update { s ->
+            val r = s.playlists.firstOrNull { it.id == p.id }?.let { dev.spooteer.data.spotify.SpotifySync.merge(it, p, s.spotify[p.id], now) }
+            result = r
+            if (r == null) s
+            else s.copy(playlists = s.playlists.map { if (it.id == p.id && it != r.playlist) r.playlist else it }, spotify = s.spotify + (p.id to r.snapshot))
+        }
+        return result
+    }
+
+    /** Songs that are on Spotify but not here: put back. */
+    fun restoreSpotify(playlistId: String) = update { s ->
+        val snap = s.spotify[playlistId] ?: return@update s
+        s.copy(
+            playlists = s.playlists.map { if (it.id == playlistId) dev.spooteer.data.spotify.SpotifySync.restore(it, snap) else it },
+            spotify = s.spotify + (playlistId to snap.copy(missing = emptyList())),
+        )
+    }
+
+    /** They are meant to be missing: not mentioned again. */
+    fun dismissSpotifyMissing(playlistId: String) = update { s ->
+        s.spotify[playlistId]?.let { s.copy(spotify = s.spotify + (playlistId to it.copy(missing = emptyList()))) } ?: s
+    }
 
     // ---- Your own playlists (no account needed) -------------------------------------
 

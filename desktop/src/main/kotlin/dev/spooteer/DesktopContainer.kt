@@ -132,6 +132,7 @@ class AppContainer(private val context: Context) {
         dev.spooteer.data.match.TrackMatcher(
             search = { q, filter -> youtubeMusic.searchPage(q, filter, null).results.let { it.tracks + it.videos } },
             store = store,
+            lookup = { id -> youtubeMusic.songInfo(id) },
         )
     }
 

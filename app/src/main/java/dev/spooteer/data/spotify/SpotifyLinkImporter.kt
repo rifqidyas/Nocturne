@@ -28,13 +28,32 @@ import okhttp3.Request
  * ~100 songs of very large playlists.
  */
 class SpotifyLinkImporter(private val http: OkHttpClient, private val store: LocalStore) {
+    /** The page normally takes a second: better asked again than waited for. */
+    private val pages = http.newBuilder().callTimeout(12, java.util.concurrent.TimeUnit.SECONDS).build()
 
     data class Link(val type: String, val id: String)
 
     suspend fun import(link: String): LocalPlaylist = withContext(Dispatchers.IO) {
+        val playlist = fetch(link)
+        store.saveSpotify(playlist)
+        playlist
+    }
+
+    /**
+     * An imported playlist was opened: songs added to it or removed from it on Spotify since the
+     * last check change here too (see [SpotifySync]). null: checked a moment ago, or not imported by link.
+     */
+    suspend fun check(playlistId: String, now: Long = System.currentTimeMillis()): SpotifySync.Result? = withContext(Dispatchers.IO) {
+        val link = linkOf(playlistId) ?: return@withContext null
+        val last = store.state.value.spotify[playlistId]
+        if (last != null && now - last.checkedAt in 0 until SpotifySync.CHECK_EVERY_MS) return@withContext null
+        store.followSpotify(fetch(link), now)
+    }
+
+    private fun fetch(link: String): LocalPlaylist {
         val l = parseLink(link) ?: error(tr("Link Spotify tidak dikenali. Contoh: https://open.spotify.com/playlist/…", "Not a Spotify link. Example: https://open.spotify.com/playlist/…"))
         val req = Request.Builder().url("https://open.spotify.com/embed/${l.type}/${l.id}").header("User-Agent", UA).build()
-        val html = http.newCall(req).execute().use { r ->
+        val html = (runCatching { pages.newCall(req).execute() }.getOrNull() ?: pages.newCall(req).execute()).use { r ->
             if (r.code == 404) error(tr("Playlist tidak ditemukan atau bersifat privat", "Playlist not found or private"))
             if (!r.isSuccessful) error("Spotify HTTP ${r.code}")
             r.body?.string().orEmpty()
@@ -43,17 +62,15 @@ class SpotifyLinkImporter(private val http: OkHttpClient, private val store: Loc
         // Re-import / refresh: keep the covers already fetched for songs that are still there.
         val oldArt = store.state.value.playlists.firstOrNull { it.id == parsed.id }?.tracks
             ?.mapNotNull { t -> t.artworkUrl?.let { t.id to it } }?.toMap().orEmpty()
-        val playlist = parsed.copy(tracks = parsed.tracks.map { t -> if (t.artworkUrl == null) oldArt[t.id]?.let { t.copy(artworkUrl = it) } ?: t else t })
-        store.savePlaylist(playlist)
-        playlist
+        return parsed.copy(tracks = parsed.tracks.map { t -> if (t.artworkUrl == null) oldArt[t.id]?.let { t.copy(artworkUrl = it) } ?: t else t })
     }
 
     /** "Perbarui dari Spotify": fetch the playlist again so it matches Spotify today. */
-    suspend fun refresh(playlistId: String): LocalPlaylist {
-        val (type, id) = Regex("^spotify-(playlist|album)-(.+)$").find(playlistId)?.destructured
-            ?: error(tr("Playlist ini tidak diimpor lewat link", "This playlist wasn't imported by link"))
-        return import("https://open.spotify.com/$type/$id")
-    }
+    suspend fun refresh(playlistId: String): LocalPlaylist =
+        import(linkOf(playlistId) ?: error(tr("Playlist ini tidak diimpor lewat link", "This playlist wasn't imported by link")))
+
+    private fun linkOf(playlistId: String): String? =
+        Regex("^spotify-(playlist|album)-(.+)$").find(playlistId)?.destructured?.let { (type, id) -> "https://open.spotify.com/$type/$id" }
 
     private val filling = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 

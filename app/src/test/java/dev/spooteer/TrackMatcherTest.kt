@@ -94,6 +94,43 @@ class TrackMatcherTest {
         assertTrue(MatchScoring.score(sp, yt("b", "Main Theme (From \"Harvest Moon, Back to Nature\")", "Arcade Player", 51), 1).accepted)
     }
 
+    /** Found in a real import: YOASOBI songs that played somebody else's version. */
+    @Test fun karaokeAndCoversAreNeverTheSong() {
+        val blessing = Track("sp:x", "祝福", listOf("YOASOBI"), durationMs = 192_400)
+        val karaoke = yt("k", "祝福（カラオケ）[Originally Performed By YOASOBI] - The Blessing (karaoke) [Originally Performed By YOASOBI]", "Karaoke Manekineko", 194)
+        assertFalse(MatchScoring.score(blessing, karaoke, 0).accepted)
+        assertFalse(MatchScoring.score(blessing, yt("g", "祝福 -3Key(原曲歌手:YOASOBI) - SHUKUFUKU No Guide melody Original by YOASOBI", "歌っちゃ王", 193), 0).accepted)
+        // The album version is 5 s longer: still the song.
+        assertEquals("yt:real", MatchScoring.best(blessing, listOf(yt("real", "祝福", "YOASOBI", 197), karaoke))!!.candidate.id)
+
+        val comet = Track("sp:y", "優しい彗星", listOf("YOASOBI"), durationMs = 213_200)
+        assertFalse(MatchScoring.score(comet, yt("c", "【求む感想】YOASOBI「優しい彗星」/歌ってみた/男性キー/BEASTERS ED", "しょーしょー", 214, video = true), 0).accepted)
+        // Both artists are written in Latin letters, so they can be compared: not the same one.
+        assertFalse(MatchScoring.score(comet, yt("e", "Yasashii Suisei (From \"Beastars\")", "Enmanuel D. Site", 214), 0).accepted)
+        assertTrue(MatchScoring.score(comet, yt("r", "優しい彗星", "YOASOBI", 214), 0).sure)
+        // Songs that are about a cover themselves.
+        assertTrue(MatchScoring.score(t("Cover Me Up", "Jason Isbell", 293), yt("i", "Cover Me Up", "Jason Isbell", 293), 0).accepted)
+    }
+
+    @Test fun aReleaseBeatsASimilarUpload() {
+        val eve = Track("sp:x", "EVE", listOf("山田 玄紀"), durationMs = 184_000)
+        val release = MatchScoring.score(eve, yt("r", "EVE -DW ORIGINS MIX-", "Haruki Yamada", 185), 0)
+        assertTrue(release.accepted); assertEquals(1, release.rank)
+        assertTrue("further down the results", MatchScoring.score(eve, yt("r", "EVE -DW ORIGINS MIX-", "Haruki Yamada", 185), 7).accepted)
+        assertFalse(MatchScoring.score(eve, yt("w", "THE WALL OF EVE -DW ORIGINS MIX-", "Haruki Yamada", 185), 7).accepted)
+        assertFalse(MatchScoring.score(eve, yt("v", "フラットウッズのモンスターみたいに – Eve × Deu MV", "Eve", 186, video = true), 0).accepted)
+    }
+
+    @Test fun anotherPressingNeedsTheSameNameAndArtist() {
+        val sp = t("Evaluasi", "Hindia", 203)
+        assertTrue(MatchScoring.score(sp, yt("a", "Evaluasi", "Hindia", 197), 0).accepted)
+        assertFalse(MatchScoring.score(sp, yt("b", "Evaluasi (Live)", "Hindia", 197), 0).accepted)
+        assertFalse(MatchScoring.score(sp, yt("c", "Evaluasi Diri", "Hindia", 197), 0).accepted)
+        assertFalse(MatchScoring.score(sp, yt("d", "Evaluasi", "Band Lain", 197), 0).accepted)
+        assertFalse(MatchScoring.score(sp, yt("e", "Evaluasi", "Hindia", 220), 0).accepted)
+        assertFalse(MatchScoring.score(sp, yt("f", "Evaluasi", "Hindia", 197, video = true).copy(artists = listOf("Hindia Fans")), 0).sure)
+    }
+
     @Test fun nothingMatchingMeansNotFound() {
         val sp = t("Legacy (DMC5 Main Theme)", "Kota Suzuki", 186)
         assertNull(MatchScoring.best(sp, listOf(

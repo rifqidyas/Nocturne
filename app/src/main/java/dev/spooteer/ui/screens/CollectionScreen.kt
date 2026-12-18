@@ -129,17 +129,7 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
     }
     // Playlists imported from a Spotify link arrive without song covers: fetch them once, in the background.
     val localPlaylist = local.playlists.firstOrNull { CollectionRef.LOCAL_PLAYLIST + it.id == ref.id }
-    LaunchedEffect(ref.id) {
-        val p = localPlaylist ?: return@LaunchedEffect
-        if (p.tracks.any { it.artworkUrl == null && it.id.startsWith(Track.SP) }) {
-            c.appScope.launch { c.spotifyLinkImporter.fillArtwork(p.id) }
-        }
-        // Match every song to the same recording on YouTube Music (also re-checks old matches).
-        c.appScope.launch {
-            runCatching { c.trackMatcher.matchPlaylist(p.id) }
-            c.downloads.recheckSpotifyDownloads() // downloads follow the confirmed recordings
-        }
-    }
+    dev.spooteer.ui.components.FollowSpotify(localPlaylist?.id)
     val progressMap by c.trackMatcher.progress.collectAsStateWithLifecycle()
     val matchProgress = localPlaylist?.let { progressMap[it.id] }
     var refreshing by remember { mutableStateOf(false) }
@@ -292,6 +282,9 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
         // Imported playlists: how accurately they match YouTube Music, in plain words.
         if (localPlaylist != null && localPlaylist.source == "Spotify") item(key = "match-status") {
             MatchStatus(localPlaylist, matchProgress, local.verifiedMatches, local.unavailable)
+        }
+        if (localPlaylist != null && localPlaylist.source == "Spotify") item(key = "spotify-missing") {
+            dev.spooteer.ui.components.SpotifyMissing(localPlaylist, Modifier.padding(horizontal = Dim.ScreenPad, vertical = 8.dp))
         }
 
         if (sort != null && sortChoices != null && tracks.size > 1) item(key = "sort") {

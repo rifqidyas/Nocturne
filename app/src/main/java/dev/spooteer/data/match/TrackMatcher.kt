@@ -30,6 +30,8 @@ class TrackMatcher(
     /** YouTube Music search, one category (first page). */
     private val search: suspend (query: String, filter: SearchFilter) -> List<Track>,
     private val store: LocalStore,
+    /** A YouTube recording by its video id, to check an earlier match that the search doesn't show today. */
+    private val lookup: suspend (videoId: String) -> Track? = { null },
 ) {
     data class Progress(val done: Int, val total: Int, val found: Int, val missing: Int) {
         val running get() = done < total
@@ -46,17 +48,26 @@ class TrackMatcher(
      */
     suspend fun findBest(t: Track): MatchScoring.Scored? {
         val query = MatchScoring.query(t)
-        // ISRC (official Spotify import) is the exact recording when YouTube Music knows it.
-        t.isrc?.let { isrc ->
-            MatchScoring.best(t, search(isrc, SearchFilter.SONGS))?.let { return it }
-        }
-        MatchScoring.best(t, search(query, SearchFilter.SONGS))?.let { return it }
         // The bracketed part can be what identifies the song ("Main Theme (From "Harvest Moon")").
         val full = "${t.title} ${t.artists.firstOrNull().orEmpty()}".trim()
-        if (full != query) MatchScoring.best(t, search(full, SearchFilter.SONGS))?.let { return it }
-        // Not released on YouTube Music: an upload of the same audio on YouTube (game/anime OSTs).
-        MatchScoring.best(t, search(query, SearchFilter.VIDEOS))?.let { return it }
-        return if (full != query) MatchScoring.best(t, search(full, SearchFilter.VIDEOS)) else null
+        val searches = listOfNotNull(
+            // ISRC (official Spotify import) is the exact recording when YouTube Music knows it.
+            t.isrc?.let { it to SearchFilter.SONGS },
+            query to SearchFilter.SONGS,
+            if (full != query) full to SearchFilter.SONGS else null,
+            // Not released on YouTube Music: an upload of the same audio on YouTube (game/anime OSTs).
+            query to SearchFilter.VIDEOS,
+            if (full != query) full to SearchFilter.VIDEOS else null,
+        )
+        // Stops at the artist's own release. Anything less certain has to beat what the other searches find.
+        var best: MatchScoring.Scored? = null
+        for ((q, filter) in searches) {
+            val found = MatchScoring.best(t, search(q, filter)) ?: continue
+            if (found.sure) return found
+            // (A fan's upload never replaces a release, however well it scores.)
+            if (best == null || found.rank > best.rank || (found.rank == best.rank && found.score > best.score)) best = found
+        }
+        return best
     }
 
     /** Everything worth choosing from, best first (for "Pilih sumber audio"). */
@@ -72,7 +83,7 @@ class TrackMatcher(
 
     /** Matches one song and remembers the result. Returns the YouTube video id, or null if missing. */
     suspend fun match(t: Track): String? {
-        val best = findBest(t)
+        val best = findBest(t) ?: earlier(t)
         if (best == null) {
             store.markUnavailable(t.id)
             return null
@@ -82,6 +93,12 @@ class TrackMatcher(
         return videoId
     }
 
+    /** YouTube Music's results change from day to day: a match made before still counts if it passes today's rules. */
+    private suspend fun earlier(t: Track): MatchScoring.Scored? {
+        val id = store.state.value.matches[t.id] ?: return null
+        return runCatching { lookup(id) }.getOrNull()?.let { MatchScoring.score(t, it, 0) }?.takeIf { it.accepted }
+    }
+
     /** Your own choice from the candidate list (kept even when the rules change). */
     fun choose(t: Track, candidate: Track) = store.setVerifiedMatch(t.id, candidate.id.removePrefix(Track.YT), manual = true)
 
@@ -89,8 +106,11 @@ class TrackMatcher(
         /**
          * Bump when the matching rules change.
          * 2: same artist required unless names are in different scripts (rejects covers).
+         * 3: never a karaoke, cover or sped-up version, whatever its length; artists that can be
+         *    compared are, also when the title is in another script; the artist's own release with
+         *    a slightly other length rather than nothing.
          */
-        const val RULES_VERSION = 2
+        const val RULES_VERSION = 3
     }
 
     /**
@@ -142,12 +162,25 @@ object MatchScoring {
         val durationDiff: Int?,
         val artistMatch: Boolean,
         val titleCoverage: Double,
+        /** The artist's own release of this very recording: no need to look further. */
+        val sure: Boolean = false,
+        /** Who published it: 2 = the artist, 1 = a release whose artist is written in another script, 0 = an upload. */
+        val rank: Int = 0,
     )
 
     /** Words that mean a different recording when only one side has them. */
     private val VERSION_WORDS = setOf(
         "remix", "live", "cover", "acoustic", "instrumental", "karaoke", "slowed", "sped", "nightcore", "8d",
         "reverb", "extended", "orchestral", "piano", "lofi", "edit", "mix", "version", "ver", "demo", "inst",
+    )
+
+    /** Someone else's take on the song, or the song changed: never what you imported, even at the same length. */
+    private val OTHER_WORDS = setOf(
+        "karaoke", "cover", "covers", "covered", "instrumental", "inst", "nightcore", "slowed", "sped", "8d", "3d", "reverb", "lofi", "mashup", "tribute",
+    )
+    private val OTHER_PHRASES = listOf(
+        "カラオケ", "歌ってみた", "弾いてみた", "叩いてみた", "演奏してみた", "踊ってみた", "オルゴール", "オフボーカル", "off vocal",
+        "原曲歌手", "guide melody", "originally performed", "in the style of", "made famous by", "노래방", "伴奏",
     )
 
     private val BRACKETED = Regex("""[(\[【<＜ᐸ「『（][^)\]】>＞ᐳ」』）]*[)\]】>＞ᐳ」』）]""")
@@ -191,14 +224,24 @@ object MatchScoring {
     private fun coverage(of: List<String>, inside: Set<String>): Double =
         if (of.isEmpty()) 0.0 else of.count { it in inside }.toDouble() / of.size
 
+    private fun names(t: Track) = t.artists.map { normalize(it).replace(" ", "") }.filter { it.length >= 2 }
+
     private fun artistMatches(t: Track, c: Track): Boolean {
-        val mine = t.artists.map { normalize(it).replace(" ", "") }.filter { it.length >= 2 }
         val theirs = c.artists.map { normalize(it).replace(" ", "") }.filter { it.isNotEmpty() }
+        return names(t).any { a -> theirs.any { b -> a == b || (a.length >= 4 && b.contains(a)) || (b.length >= 4 && a.contains(b)) } }
+    }
+
+    /** An upload on somebody's channel, "YOASOBI - 怪物": the artist is in the title. */
+    private fun artistInTitle(t: Track, c: Track): Boolean {
         val title = normalize(c.title).replace(" ", "")
-        return mine.any { a ->
-            theirs.any { b -> a == b || (a.length >= 4 && b.contains(a)) || (b.length >= 4 && a.contains(b)) } ||
-                (a.length >= 4 && title.contains(a))
-        }
+        return names(t).any { it.length >= 4 && title.contains(it) }
+    }
+
+    private fun isOther(t: Track, c: Track): Boolean {
+        val mine = normalize(t.title); val theirs = normalize(c.title + " " + c.artistLine)
+        val myWords = tokens(t.title).toSet()
+        return tokens(c.title + " " + c.artistLine).any { it in OTHER_WORDS && it !in myWords } ||
+            OTHER_PHRASES.any { it in theirs && it !in mine }
     }
 
     fun score(t: Track, c: Track, rank: Int): Scored {
@@ -210,7 +253,10 @@ object MatchScoring {
         // Also the bracketed part: "Main Theme (From "Harvest Moon")" is not "Boss Theme (From "Mega Man VI")".
         val covFull = coverage(tokens(t.title), theirAll)
         val rev = coverage(theirCore, myAll)               // their extra words (other songs, other versions)
-        val artist = artistMatches(t, c)
+        val named = artistMatches(t, c)
+        // On YouTube Music's own releases the artist field is right: a name in the title there is
+        // "Originally performed by …".
+        val artist = named || (c.video && artistInTitle(t, c))
         val diff = if (t.durationMs > 0 && c.durationMs > 0) (abs(t.durationMs - c.durationMs) / 1000).toInt() else null
         val versionClash = (theirAll.intersect(VERSION_WORDS) != myAll.intersect(VERSION_WORDS))
 
@@ -218,33 +264,41 @@ object MatchScoring {
         val limit = if (c.video) 6 else 3
         val durationOk = diff == null || diff <= limit
         // A version word on one side only ("Remix", "-DW ORIGINS MIX-") is tolerated only for a top hit of the exact length.
-        val clashOk = !versionClash || (diff != null && diff <= 1 && rank < 3)
+        // The same goes for a release by an artist written in another script that starts with the whole name.
+        val clashOk = !versionClash || (diff != null && diff <= 1 && (rank < 3 || (!c.video && hasCjk(t.artistLine) != hasCjk(c.artistLine) && theirCore.take(myCore.size) == myCore)))
         // The artist must be the same. Same title + same length by someone else is usually a cover
         // ("Bury The Light (From "Devil May Cry 5…")" by Vincent Moretto, 9:41, vs Casey Edwards, 9:40).
         // Only when the names are in different scripts (山田 玄紀 / Haruki Yamada) can't they be compared.
-        val scripts = scriptsDiffer(t, c)
+        val scripts = scriptsDiffer(t, c) && hasCjk(t.artistLine) != hasCjk(c.artistLine)
         // The title has an identifying extra part beyond the bare name, e.g. "(DMC5 Main Theme)".
         val specific = tokens(t.title).size > myCore.size
-        val accepted = durationOk && clashOk && (
+        // The single and the album can differ by a few seconds: the artist's own release under exactly
+        // this name is still the song, and better than none.
+        val otherPressing = named && !c.video && !versionClash && cov == 1.0 && covFull == 1.0 && rev == 1.0 && diff != null && diff in (limit + 1)..10
+        val accepted = !isOther(t, c) && (otherPressing || durationOk && clashOk && (
             (artist && cov >= 0.5 && covFull >= 0.5 && diff != null) ||               // same artist, title and length
-                (scripts && cov >= 0.8 && covFull >= 0.5 && diff != null && diff <= 2) || // names not comparable: title & length
+                // names not comparable: title & length (an upload must not have a title of its own around it)
+                (scripts && cov >= 0.8 && covFull >= 0.5 && diff != null && diff <= 2 && (!c.video || rev >= 0.5)) ||
                 // Titles/artists in different scripts can't be compared word by word, e.g. 英雄の証 for
                 // "Proof of a Hero": then a top hit with the exact length is accepted.
                 (scripts && !c.video && rank < 2 && diff != null && diff <= 1) ||
                 // Soundtrack uploads: the uploader isn't the artist, but the video carries Spotify's
                 // complete, specific title ("Legacy (DMC5 Main Theme)") and the same length.
                 (c.video && !versionClash && specific && covFull >= 0.99 && diff != null && diff <= 2)
-            )
+            ))
         val durPts = when {
             diff == null -> 0.0
             diff <= 1 -> 3.0
             diff <= 3 -> 2.0
             diff <= 6 -> 1.0
+            otherPressing -> 0.0
             else -> -3.0
         }
         val score = 3 * cov + rev + (if (artist) 2.0 else 0.0) + durPts - (if (versionClash) 2.0 else 0.0) -
             (if (c.video) 0.5 else 0.0) - rank * 0.15
-        return Scored(c, score, accepted, diff, artist, cov)
+        // (An upload can be the right audio too, but only after the releases were looked through.)
+        val sure = accepted && named && !c.video && !versionClash && cov == 1.0 && diff != null && diff <= 3
+        return Scored(c, score - (if (artist && !named) 1.0 else 0.0), accepted, diff, artist, cov, sure, rank = if (named) 2 else if (!c.video) 1 else 0)
     }
 
     fun scoreAll(t: Track, results: List<Track>): List<Scored> = results.mapIndexed { i, c -> score(t, c, i) }

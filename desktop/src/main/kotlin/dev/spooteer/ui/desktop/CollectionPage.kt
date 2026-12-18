@@ -126,14 +126,7 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
             Load.Loading -> Load.Loading
         }
     }
-    LaunchedEffect(ref.id) {
-        val p = localPlaylist ?: return@LaunchedEffect
-        if (p.tracks.any { it.artworkUrl == null && it.id.startsWith(Track.SP) }) c.appScope.launch { c.spotifyLinkImporter.fillArtwork(p.id) }
-        c.appScope.launch {
-            runCatching { c.trackMatcher.matchPlaylist(p.id) }
-            c.downloads.recheckSpotifyDownloads()
-        }
-    }
+    dev.spooteer.ui.components.FollowSpotify(localPlaylist?.id)
     val progressMap by c.trackMatcher.progress.collectAsStateWithLifecycle()
     val matchProgress = localPlaylist?.let { progressMap[it.id] }
     val tracks = (detail as? Load.Ok)?.data?.tracks.orEmpty()
@@ -189,16 +182,19 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
     val totalMs = tracks.sumOf { it.durationMs }
     val offline = tracks.count { dl[it.id] == DlState.DONE }
 
+    // Next to the sidebar and the right column a normal window leaves little room: the song titles get it.
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+    val narrow = maxWidth < 900.dp
     Row(Modifier.fillMaxSize()) {
         // ---- Left: cover, name, actions ----------------------------------------------
         Column(
-            Modifier.width(320.dp).fillMaxHeight().smoothVerticalScroll()
-                .padding(start = 32.dp, end = 20.dp, top = 20.dp, bottom = 32.dp),
+            Modifier.width(if (narrow) 248.dp else 320.dp).fillMaxHeight().smoothVerticalScroll()
+                .padding(start = if (narrow) 20.dp else 32.dp, end = if (narrow) 12.dp else 20.dp, top = 20.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             DkIconButton(Icons.AutoMirrored.Filled.ArrowBack, tr("Kembali", "Back"), { nav.popBackStack() })
             val artRef = ref.copy(artworkUrl = ref.artworkUrl ?: (detail as? Load.Ok)?.data?.ref?.artworkUrl)
-            RefArt(artRef, 256.dp, radius = 28.dp)
+            RefArt(artRef, if (narrow) 200.dp else 256.dp, radius = 28.dp)
             Text(
                 when (ref.kind) {
                     CollectionType.ALBUM -> "Album"
@@ -274,6 +270,7 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                 )
             }
             if (localPlaylist != null && localPlaylist.source == "Spotify") {
+                dev.spooteer.ui.components.SpotifyMissing(localPlaylist)
                 val ids = localPlaylist.tracks.map { it.id }.distinct()
                 val found = ids.count { it in local.verifiedMatches }
                 val missing = ids.count { it in local.unavailable }
@@ -298,7 +295,9 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
         val shown = if (filter.isBlank()) numbered
         else numbered.filter { (_, iv) -> val t = iv.value; t.title.contains(filter, true) || t.artistLine.contains(filter, true) || t.album.orEmpty().contains(filter, true) }
         val isAlbum = ref.kind == CollectionType.ALBUM
-        SmoothLazyColumn(Modifier.weight(1f).fillMaxHeight(), state = listState, contentPadding = PaddingValues(start = 8.dp, end = 32.dp, top = 28.dp, bottom = 64.dp)) {
+        // (Imports from Spotify don't say which album a song is on.)
+        val showAlbum = !isAlbum && !narrow && tracks.any { it.album != null }
+        SmoothLazyColumn(Modifier.weight(1f).fillMaxHeight(), state = listState, contentPadding = PaddingValues(start = 8.dp, end = if (narrow) 12.dp else 32.dp, top = 28.dp, bottom = 64.dp)) {
             item(key = "tools") {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Row(
@@ -319,7 +318,7 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                TrackHeader(showAlbum = !isAlbum, sort = sort,
+                TrackHeader(showAlbum = showAlbum, sort = sort,
                     onSort = if (sortChoices != null && tracks.size > 1) ::headerSort else null, handles = canMove)
             }
             when (detail) {
@@ -351,7 +350,7 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                             onClick = { player.play(inOrder, pos) },
                             modifier = Modifier.sortSettle(settle)
                                 .then(if (dragging) Modifier.clip(RoundedCornerShape(14.dp)).background(Sp.CardHigh) else Modifier),
-                            showAlbum = !isAlbum, showArt = !isAlbum,
+                            showAlbum = showAlbum, showArt = !isAlbum,
                             unavailable = t.id in local.unavailable,
                             trailing = if (canMove && localPlaylist != null) ({
                                 DragHandle(dragOrder, onDrop = { now -> c.store.movePlaylistTracks(localPlaylist.id, now.map { it.index }, now.map { it.value.id }) }, tint = Dk.Muted, size = 18.dp)
@@ -376,6 +375,7 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                 .clip(RoundedCornerShape(20.dp)).background(Dk.Panel).padding(top = 8.dp),
             onClose = { adding = false },
         )
+    }
     }
 
     if (renaming && localPlaylist != null) PlaylistNameDialog(

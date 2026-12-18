@@ -355,7 +355,8 @@ class YtMusicProvider(
         return legacy.findAlbum(track)
     }
 
-    private suspend fun songInfo(videoId: String): Track? = runCatching {
+    /** Title, artist, album and length of one recording. */
+    suspend fun songInfo(videoId: String): Track? = runCatching {
         val root = api.post("next", mapOf("videoId" to InnerTube.str(videoId), "isAudioOnly" to InnerTube.bool(true)))
         YtmParser.panelTracks(root).firstOrNull { it.id == Track.YT + videoId }
     }.getOrNull()
