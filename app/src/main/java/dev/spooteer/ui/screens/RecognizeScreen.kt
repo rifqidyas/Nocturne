@@ -1,7 +1,10 @@
 package dev.spooteer.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -41,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -64,7 +68,10 @@ import androidx.navigation.NavHostController
 import dev.spooteer.R
 import dev.spooteer.container
 import dev.spooteer.data.recognize.MicListener
+import dev.spooteer.data.recognize.MicUnavailable
 import dev.spooteer.data.recognize.RecognizedSong
+import dev.spooteer.data.recognize.RecognizerBusy
+import dev.spooteer.data.recognize.SongHearing
 import dev.spooteer.data.ytmusic.SearchFilter
 import dev.spooteer.i18n.tr
 import dev.spooteer.playback.PlayerController
@@ -99,25 +106,34 @@ fun RecognizeScreen(player: PlayerController, nav: NavHostController) {
         player.pause()
         heard = 0f
         state = Listen.Listening
+        job?.cancel()
         job = scope.launch {
-            state = runCatching { MicListener(c.recognizer).listen { heard = it } }.fold(
+            val result = runCatching { MicListener(c.recognizer).listen { heard = it } }.fold(
                 onSuccess = { r ->
                     when (r) {
-                        is MicListener.Result.Found -> { c.store.addRecognized(r.song); Listen.Found(r.song) }
-                        MicListener.Result.NotFound -> Listen.NotFound
+                        is SongHearing.Result.Found -> { c.store.addRecognized(r.song); Listen.Found(r.song) }
+                        SongHearing.Result.NotFound -> Listen.NotFound
+                        SongHearing.Result.Silent -> Listen.Failed(tr("Mikrofon tidak mendengar suara apa pun. Periksa apakah mikrofon dimatikan di panel cepat HP.", "The microphone hears nothing. Check that it isn't switched off in the quick settings."))
                     }
                 },
                 onFailure = { e ->
-                    if (e is kotlinx.coroutines.CancellationException) Listen.Idle
-                    else Listen.Failed(
-                        if (e is IllegalStateException) tr("Mikrofon tidak bisa dipakai. Tutup aplikasi lain yang memakai mikrofon.", "The microphone isn't available. Close other apps using it.")
-                        else tr("Tidak ada koneksi internet. Coba lagi.", "No internet connection. Try again."),
+                    Listen.Failed(
+                        when (e) {
+                            is kotlinx.coroutines.CancellationException -> throw e // stopped, maybe started again meanwhile
+                            is MicUnavailable, is SecurityException -> tr("Mikrofon tidak bisa dipakai. Tutup aplikasi lain yang memakai mikrofon.", "The microphone isn't available. Close other apps using it.")
+                            is RecognizerBusy -> tr("Layanan pengenal lagu sedang sibuk. Coba lagi sebentar lagi.", "The recognition service is busy. Try again in a moment.")
+                            else -> tr("Tidak ada koneksi internet. Coba lagi.", "No internet connection. Try again.")
+                        },
                     )
                 },
             )
+            state = result
         }
     }
+    var micBlocked by remember { mutableStateOf(false) }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // After "Don't allow" twice Android no longer asks: only its settings page can change it.
+        micBlocked = !granted && activityOf(context)?.let { !androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.RECORD_AUDIO) } == true
         if (granted) start()
         else Toast.makeText(context, tr("Izin mikrofon dibutuhkan untuk mengenali lagu", "Microphone permission is needed to recognize songs"), Toast.LENGTH_LONG).show()
     }
@@ -156,6 +172,9 @@ fun RecognizeScreen(player: PlayerController, nav: NavHostController) {
                     tr("Ketuk lagi untuk berhenti", "Tap again to stop"),
                     style = MaterialTheme.typography.bodySmall, color = Sp.TextDim, modifier = Modifier.padding(top = 4.dp),
                 )
+                if (micBlocked && state != Listen.Listening) TextButton(onClick = {
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                }) { Text(tr("Izinkan mikrofon di setelan", "Allow the microphone in settings"), color = Sp.Accent) }
             }
         }
         (state as? Listen.Found)?.let { found ->
@@ -242,7 +261,8 @@ private fun playSong(context: android.content.Context, player: PlayerController,
     Toast.makeText(context, tr("Mencari \"${song.title}\"…", "Finding \"${song.title}\"…"), Toast.LENGTH_SHORT).show()
     c.appScope.launch {
         val tracks = runCatching { c.youtubeMusic.search("${song.title} ${song.artist}", SearchFilter.SONGS).tracks }.getOrDefault(emptyList())
-        if (tracks.isEmpty()) Toast.makeText(context, tr("Lagu ini tidak ada di YouTube Music", "This song isn't on YouTube Music"), Toast.LENGTH_SHORT).show()
-        else player.play(tracks.take(1))
+        val track = dev.spooteer.data.match.MatchScoring.pick(song.title, song.artist, tracks)
+        if (track == null) Toast.makeText(context, tr("Lagu ini tidak ada di YouTube Music", "This song isn't on YouTube Music"), Toast.LENGTH_SHORT).show()
+        else player.play(listOf(track))
     }
 }

@@ -14,7 +14,6 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.IOException
 import java.util.TimeZone
 import java.util.UUID
 
@@ -34,18 +33,22 @@ data class RecognizedSong(
  * (the endpoint its apps use; no account). No audio, no real location: the
  * geolocation field is a fixed placeholder.
  */
-class Recognizer(private val http: OkHttpClient) {
+class Recognizer(http: OkHttpClient) {
     private val json = Json { ignoreUnknownKeys = true }
+    /** An answer normally takes a second; a later question, with more of the song, is worth more than waiting. */
+    private val http = http.newBuilder().callTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build()
 
-    /** Null when the song wasn't recognized; throws on network errors. */
-    suspend fun recognize(signature: SignatureGenerator): RecognizedSong? = withContext(Dispatchers.IO) {
+    suspend fun recognize(signature: SignatureGenerator): RecognizedSong? = recognize(signature.uri(), signature.seconds)
+
+    /** Null when the song wasn't recognized; throws [RecognizerBusy], or another IOException without a connection. */
+    suspend fun recognize(uri: String, seconds: Double): RecognizedSong? = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val body = buildJsonObject {
             put("geolocation", buildJsonObject { put("altitude", 300); put("latitude", 45); put("longitude", 2) })
             put("signature", buildJsonObject {
-                put("samplems", (signature.seconds * 1000).toLong())
+                put("samplems", (seconds * 1000).toLong())
                 put("timestamp", now)
-                put("uri", signature.uri())
+                put("uri", uri)
             })
             put("timestamp", now)
             put("timezone", TimeZone.getDefault().id)
@@ -58,10 +61,10 @@ class Recognizer(private val http: OkHttpClient) {
             .header("Content-Language", "en_US")
             .build()
         val text = http.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("Shazam HTTP ${r.code}")
+            if (!r.isSuccessful) throw RecognizerBusy(r.code)
             r.body?.string().orEmpty()
         }
-        parse(json.parseToJsonElement(text))
+        parse(runCatching { json.parseToJsonElement(text) }.getOrElse { throw RecognizerBusy(200) })
     }
 
     companion object {

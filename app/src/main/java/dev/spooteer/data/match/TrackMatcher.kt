@@ -303,5 +303,20 @@ object MatchScoring {
 
     fun scoreAll(t: Track, results: List<Track>): List<Scored> = results.mapIndexed { i, c -> score(t, c, i) }
 
+    /**
+     * The search result to play for a song known only by [title] and [artist] ("Kenali musik"): by
+     * that artist and no karaoke or cover, else the first. Titles may be romanized ("Gunjou" for
+     * 群青), so among the artist's songs YouTube Music's order counts when no title fits.
+     */
+    fun pick(title: String, artist: String, results: List<Track>): Track? {
+        val t = Track("", title, artist.split(" & ", ", ", " feat. ", " Feat. ", " x ").map { it.trim() }.filter { it.isNotEmpty() } + artist)
+        val fine = results.filter { !isOther(t, it) }
+        val theirs = fine.filter { artistMatches(t, it) }
+        fun fits(c: Track) = coverage(tokens(core(title)), tokens(c.title).toSet()) >= 0.5
+        val first = theirs.firstOrNull() ?: return fine.firstOrNull() ?: results.firstOrNull()
+        // Its first song by the artist, unless that plainly has another name and one further down has this one.
+        return if (fits(first) || hasCjk(first.title) != hasCjk(title)) first else theirs.firstOrNull(::fits) ?: first
+    }
+
     fun best(t: Track, results: List<Track>): Scored? = scoreAll(t, results).filter { it.accepted }.maxByOrNull { it.score }
 }

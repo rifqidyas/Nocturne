@@ -31,14 +31,23 @@ class SignatureGenerator {
     /** Band -> peaks (fft pass, magnitude, corrected frequency bin). */
     private val peaks = sortedMapOf<Int, MutableList<IntArray>>()
 
-    /** Feed 16 kHz mono samples; any length. */
+    /** The start of a step of 128 samples whose rest comes with the next [feed]. */
+    private val step = ShortArray(128)
+    private var stepLength = 0
+
+    /** Feed 16 kHz mono samples; any length, also bit by bit: the pieces are joined without a gap. */
     fun feed(input: ShortArray, length: Int = input.size) {
         var i = 0
-        while (i + 128 <= length) {
+        while (i < length) {
+            val n = minOf(128 - stepLength, length - i)
+            System.arraycopy(input, i, step, stepLength, n)
+            stepLength += n
+            i += n
+            if (stepLength < 128) return
+            stepLength = 0
             numberSamples += 128
-            doFft(input, i)
+            doFft(step, 0)
             doPeakSpreadingAndRecognition()
-            i += 128
         }
     }
 

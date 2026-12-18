@@ -425,7 +425,7 @@ private fun SheetButton(icon: ImageVector, text: String, modifier: Modifier, pri
     }
 }
 
-private tailrec fun activityOf(context: Context): Activity? = when (context) {
+internal tailrec fun activityOf(context: Context): Activity? = when (context) {
     is Activity -> context
     is ContextWrapper -> activityOf(context.baseContext)
     else -> null
