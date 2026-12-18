@@ -7,6 +7,8 @@ package dev.spooteer.playback
 object QueueOrder {
     const val MOVE = "dev.spooteer.QUEUE_ORDER"
     const val KEY_ORDER = "order"
+    /** Shuffle on without mixing the queue: it came from another device already shuffled. */
+    const val KEEP = "dev.spooteer.QUEUE_KEEP_SHUFFLED"
 
     /** The drag was made on the queue as it still is: same songs after the current one. */
     fun fits(upcoming: List<Int>, order: List<Int>) = order.size == upcoming.size && order.sorted() == upcoming.sorted()

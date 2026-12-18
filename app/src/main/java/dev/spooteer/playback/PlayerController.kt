@@ -134,7 +134,7 @@ class PlayerController(private val context: Context) {
     fun play(all: List<Track>, startIndex: Int = 0, shuffle: Boolean = false, asVideo: Boolean = false) {
         if (all.isEmpty()) return
         // Playing on another device ("Memutar di …"): the songs start there.
-        if (c.link.routePlay(all, startIndex, shuffle)) return
+        if (c.link.routePlay(all, startIndex, shuffle) { play(all, startIndex, shuffle, asVideo) }) return
         // Songs YouTube Music doesn't have stay in the list (greyed out) but never play: no wrong song instead.
         val start = all.getOrNull(startIndex.coerceIn(all.indices))
         if (start != null && c.store.isUnavailable(start.id)) {
@@ -177,7 +177,7 @@ class PlayerController(private val context: Context) {
      * right after the current song and starts; the rest of the queue plays after it as before.
      */
     fun playNow(track: Track) {
-        if (c.link.routePlay(listOf(track), 0, false)) return
+        if (c.link.routePlay(listOf(track), 0, false) { playNow(track) }) return
         if (c.store.isUnavailable(track.id)) {
             android.widget.Toast.makeText(context, dev.spooteer.i18n.tr("\"${track.title}\" tidak ada di YouTube Music. Pilih sumbernya lewat menu ⋮.", "\"${track.title}\" isn't on YouTube Music. Choose a source from the ⋮ menu."),
                 android.widget.Toast.LENGTH_LONG).show()
@@ -264,6 +264,11 @@ class PlayerController(private val context: Context) {
     fun seekTo(ms: Long) = withController { it.seekTo(ms); _position.value = _position.value.copy(positionMs = ms) }
     fun skipToIndex(i: Int) = withController { it.seekTo(i, 0) }
     fun toggleShuffle() = withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+    /** Shuffle on, for a queue handed over in its shuffled order: the songs keep that order. */
+    fun shuffleAsIs() = withController {
+        it.sendCustomCommand(androidx.media3.session.SessionCommand(QueueOrder.KEEP, android.os.Bundle.EMPTY), android.os.Bundle.EMPTY)
+    }
+    fun setRepeat(mode: Int) = withController { it.repeatMode = mode }
     fun cycleRepeat() = withController {
         it.repeatMode = when (it.repeatMode) {
             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL

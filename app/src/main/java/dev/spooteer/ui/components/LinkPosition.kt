@@ -11,6 +11,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.spooteer.container
 import dev.spooteer.data.connect.LinkPeer
+import dev.spooteer.data.connect.LinkProblem
+import dev.spooteer.i18n.tr
 
 /**
  * Where the other device is in its song, counted on locally between its updates (it only
@@ -45,4 +47,21 @@ fun rememberRemotePeer(localPlaying: Boolean): LinkPeer? {
     peers.firstOrNull { it.id == active && it.connected && it.state?.track != null }?.let { return it }
     if (localPlaying) return null
     return peers.firstOrNull { it.connected && it.state?.track != null && it.state.playing }
+}
+
+/** Says so when the other device didn't do what was asked (the Wi-Fi dropped, the laptop sleeps). Called once, by the root screen. */
+@Composable
+fun LinkProblemToasts() {
+    val context = LocalContext.current
+    val link = context.container.link
+    LaunchedEffect(link) {
+        link.problems.collect { p ->
+            val text = when (p.kind) {
+                LinkProblem.Kind.NO_ANSWER -> tr("${p.deviceName} tidak menjawab. Periksa Wi-Fi di kedua perangkat.", "${p.deviceName} isn't answering. Check the Wi-Fi on both devices.")
+                LinkProblem.Kind.STAYS_HERE -> tr("${p.deviceName} tidak menjawab, jadi musik tetap diputar di sini.", "${p.deviceName} isn't answering, so the music keeps playing here.")
+                LinkProblem.Kind.PLAYS_HERE -> tr("${p.deviceName} tidak menjawab, jadi lagu diputar di sini.", "${p.deviceName} isn't answering, so the song plays here.")
+            }
+            android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
 }

@@ -137,7 +137,7 @@ fun main() {
         Window(
             visible = !mini,
             onCloseRequest = {
-                container.link.detach()
+                container.link.detach(player)
                 player.release()
                 runCatching { javafx.application.Platform.exit() }
                 exitApplication()

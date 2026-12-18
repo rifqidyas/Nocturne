@@ -43,7 +43,7 @@ class AppContainer(private val context: Context) {
     val together by lazy { dev.spooteer.data.together.ListenTogether(http) { videoIdOf(it) } }
 
     /** "Hubungkan ke Windows": see and control Nocturne on a laptop, and hand the music over. */
-    val link by lazy { dev.spooteer.data.connect.DeviceLink(http, secure, isWindows = false, deviceName = deviceName) }
+    val link by lazy { dev.spooteer.data.connect.DeviceLink(secure, isWindows = false, deviceName = deviceName) }
 
     /** The phone's name as set in Android settings (else its model). */
     val deviceName: String by lazy {

@@ -9,7 +9,7 @@ plugins {
 }
 
 /** Same version as the Android app (app/build.gradle.kts). */
-val nocturneVersion = "1.6.0"
+val nocturneVersion = "2.0.0"
 
 /**
  * The Android app's sources that run unchanged on Windows (data layer, most screens).

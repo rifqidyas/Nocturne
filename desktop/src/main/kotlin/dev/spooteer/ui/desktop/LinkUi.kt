@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,7 +51,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -65,9 +68,9 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import dev.spooteer.container
+import dev.spooteer.desktop.Firewall
 import dev.spooteer.data.connect.LinkPeer
 import dev.spooteer.data.connect.LinkProtocol
-import dev.spooteer.data.connect.Via
 import dev.spooteer.i18n.tr
 import dev.spooteer.playback.PlayerController
 import dev.spooteer.ui.components.CoverArt
@@ -75,13 +78,10 @@ import dev.spooteer.ui.components.SmoothSeekBar
 import dev.spooteer.ui.components.formatTime
 import dev.spooteer.ui.components.rememberPeerPosition
 import dev.spooteer.ui.theme.Sp
-
-/** How a connected device is reached, in a few words. */
-fun viaLabel(via: Via?): String = when (via) {
-    Via.LAN -> tr("Wi-Fi yang sama", "Same Wi-Fi")
-    Via.RELAY -> tr("Lewat internet", "Over the internet")
-    null -> tr("Tidak terhubung", "Not connected")
-}
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The devices button (like Spotify's "Hubungkan ke perangkat"): which device plays, the
@@ -123,8 +123,8 @@ fun DevicesButton(player: PlayerController, size: Dp = 32.dp, iconSize: Dp = 18.
                     val t = p.state?.track
                     DeviceRow(
                         Icons.Default.PhoneAndroid, p.name,
-                        subtitle = if (t != null) "${t.title} · ${t.artistLine}" else viaLabel(p.via),
-                        selected = active == p.id, playing = p.state?.playing == true, badge = viaLabel(p.via),
+                        subtitle = if (t != null) "${t.title} · ${t.artistLine}" else tr("Terhubung", "Connected"),
+                        selected = active == p.id, playing = p.state?.playing == true,
                     ) {
                         // Music here moves to the phone; otherwise just control what the phone plays.
                         if (ui.track != null && active != p.id) link.transferTo(p.id) else link.select(p.id)
@@ -148,7 +148,7 @@ fun DevicesButton(player: PlayerController, size: Dp = 32.dp, iconSize: Dp = 18.
 @Composable
 private fun DeviceRow(
     icon: ImageVector, title: String, subtitle: String,
-    selected: Boolean = false, playing: Boolean = false, badge: String? = null, onClick: () -> Unit,
+    selected: Boolean = false, playing: Boolean = false, onClick: () -> Unit,
 ) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -168,8 +168,6 @@ private fun DeviceRow(
             }
             Text(subtitle, color = Dk.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (badge != null) Text(badge, color = Dk.Muted, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 8.dp).clip(RoundedCornerShape(6.dp)).background(Dk.Soft).padding(horizontal = 6.dp, vertical = 2.dp))
     }
 }
 
@@ -180,6 +178,16 @@ fun PairDialog(onDismiss: () -> Unit) {
     val pairing by link.hostPairing.collectAsStateWithLifecycle()
     val peers by link.peers.collectAsStateWithLifecycle()
     var confirmReset by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    var pasteHint by remember { mutableStateOf(false) }
+    LaunchedEffect(copied, pairing) { if (copied) { delay(2500); copied = false } }
+    // Nothing after a while: usually Windows' firewall keeps the phone out.
+    val alone = peers.none { it.connected }
+    var waited by remember { mutableStateOf(false) }
+    LaunchedEffect(alone) { waited = false; if (alone) { delay(20_000); waited = true } }
+    var firewall by remember { mutableStateOf<Firewall.Result?>(null) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { link.ensurePairing() }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val shape = RoundedCornerShape(24.dp)
@@ -233,12 +241,32 @@ fun PairDialog(onDismiss: () -> Unit) {
             }
             Spacer(Modifier.height(18.dp))
             Text(
-                tr("Paling cepat kalau HP dan laptop memakai Wi-Fi yang sama; di jaringan berbeda tetap bisa lewat internet. " +
-                    "Jika Windows menanyakan izin jaringan untuk Nocturne (Java), pilih Izinkan. Semua pesan dienkripsi.",
-                    "Fastest when the phone and laptop share a Wi-Fi; on different networks it still works over the internet. " +
-                        "If Windows asks for network access for Nocturne (Java), choose Allow. All messages are encrypted."),
+                tr("HP dan laptop harus memakai Wi-Fi yang sama. Jika Windows menanyakan izin jaringan untuk Nocturne, pilih Izinkan. " +
+                    "Semua pesan dienkripsi dan tidak lewat server.",
+                    "The phone and laptop have to be on the same Wi-Fi. If Windows asks for network access for Nocturne, choose Allow. " +
+                        "All messages are encrypted and don't pass through a server."),
                 color = Dk.Muted, fontSize = 12.sp, lineHeight = 17.sp,
             )
+            if (pasteHint) Text(
+                tr("Tempel di HP: Hubungkan laptop → Tempel kode. Jangan bagikan ke orang lain; kode ini bisa mengendalikan musik di laptop.",
+                    "Paste it on your phone: Connect a laptop → Paste the code. Don't share it; it can control the music on this laptop."),
+                color = Dk.Dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp),
+            )
+            if (waited && Firewall.available) Row(
+                Modifier.fillMaxWidth().padding(top = 14.dp).clip(RoundedCornerShape(12.dp)).background(Dk.Panel).padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    when (firewall) {
+                        Firewall.Result.ASKED -> tr("Selesai kalau kamu memilih Ya. Coba hubungkan lagi dari HP.", "Done if you chose Yes. Try again from your phone.")
+                        Firewall.Result.CANCELLED -> tr("Belum diizinkan. HP mungkin masih terblokir.", "Not allowed. Your phone may still be blocked.")
+                        null -> tr("HP tidak tersambung? Firewall Windows mungkin memblokirnya. Windows akan meminta izin admin.",
+                            "Phone not connecting? The Windows firewall may be blocking it. Windows will ask for admin permission.")
+                    },
+                    color = Dk.Dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.weight(1f).padding(end = 12.dp),
+                )
+                DkButton(tr("Izinkan di firewall", "Allow in firewall"), { scope.launch { firewall = withContext(Dispatchers.IO) { Firewall.allow() } } }, kind = BtnKind.SOFT)
+            }
             Spacer(Modifier.height(18.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (confirmReset) {
@@ -249,6 +277,10 @@ fun PairDialog(onDismiss: () -> Unit) {
                     DkButton(tr("Buat kode baru", "New code"), { link.resetPairing(); confirmReset = false }, kind = BtnKind.DANGER)
                 } else {
                     DkButton(tr("Buat kode baru", "New code"), { confirmReset = true }, kind = BtnKind.LINE)
+                    Spacer(Modifier.width(8.dp))
+                    DkButton(if (copied) tr("Tersalin", "Copied") else tr("Salin kode", "Copy code"), {
+                        pairing?.let { clipboard.setText(AnnotatedString(LinkProtocol.pairingUri(it))); copied = true; pasteHint = true }
+                    }, kind = BtnKind.LINE)
                     Spacer(Modifier.weight(1f))
                     DkButton(tr("Selesai", "Done"), onDismiss, kind = BtnKind.PRIMARY)
                 }
@@ -345,7 +377,7 @@ fun RemoteCard(peer: LinkPeer, player: PlayerController, modifier: Modifier = Mo
         Row(Modifier.padding(start = 2.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.PhoneAndroid, null, tint = Sp.Accent, modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(6.dp))
-            Text(tr("Memutar di ${peer.name}", "Playing on ${peer.name}") + " · " + viaLabel(peer.via),
+            Text(tr("Memutar di ${peer.name}", "Playing on ${peer.name}"),
                 color = Sp.Accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

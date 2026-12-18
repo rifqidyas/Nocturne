@@ -33,8 +33,8 @@ android {
         applicationId = "dev.nocturne.music"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "1.6.0"
+        versionCode = 12
+        versionName = "2.0.0"
         // GitHub repo whose Releases the in-app updater checks ("owner/name").
         buildConfigField("String", "UPDATE_REPO", "\"rifqidyas/Nocturne\"")
         buildConfigField("String", "FIREBASE_API_KEY", firebase("apiKey"))

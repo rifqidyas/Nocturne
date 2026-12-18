@@ -10,12 +10,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -25,22 +28,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.BufferedWriter
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
-import java.util.concurrent.TimeUnit
-
-/** How a device is reached right now. */
-enum class Via { LAN, RELAY }
+import java.net.SocketTimeoutException
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** Another Nocturne (Windows, seen from the phone; a phone, seen from Windows). */
 data class LinkPeer(
@@ -48,13 +45,13 @@ data class LinkPeer(
     val name: String,
     /** "phone" or "windows". */
     val kind: String,
-    /** null: not reachable now. */
-    val via: Via?,
+    val connected: Boolean,
     val state: LinkState?,
     /** This device's clock when [state] arrived (positions are counted on from here). */
     val stateAt: Long,
+    /** Phone: the laptop made a new code, so this pairing no longer works. */
+    val needsScan: Boolean = false,
 ) {
-    val connected: Boolean get() = via != null
     val isPhone: Boolean get() = kind == "phone"
 
     fun positionAt(now: Long): Long {
@@ -64,20 +61,30 @@ data class LinkPeer(
     }
 }
 
+/** Something the other device didn't do; the UI tells the user (see LinkProblemToasts). */
+data class LinkProblem(val deviceName: String, val kind: Kind) {
+    enum class Kind {
+        /** A button press got no answer. */
+        NO_ANSWER,
+        /** "Putar di …" failed: the music keeps playing here. */
+        STAYS_HERE,
+        /** A song meant for the other device plays here instead. */
+        PLAYS_HERE,
+    }
+}
+
 /**
- * "Hubungkan perangkat", like Spotify Connect: the phone and Windows see what the other plays,
- * control it, and hand the music over ("Putar di …").
+ * "Hubungkan perangkat": on the same Wi-Fi, the phone and Windows see what the other plays,
+ * control it, and hand the music over ("Putar di …"). Nothing goes through a server.
  *
  * Windows shows a QR code with a secret key and its local addresses; the phone scans it once.
- * After that the phone connects straight to Windows on the same Wi-Fi (TCP, [LinkProtocol.DEFAULT_PORT]).
- * When that's not possible (another network, a firewall), messages go through the ntfy.sh relay
- * instead, on a topic derived from the key. Everything is encrypted with the key either way
- * (AES-GCM), so the relay only ever sees noise.
+ * After that the phone connects straight to Windows (TCP, [LinkProtocol.DEFAULT_PORT]). When
+ * Windows got another address, the phone asks for it on the Wi-Fi (UDP, same port). Every
+ * message is encrypted with the key (AES-GCM), see [LinkConnection].
  *
  * While another device is [active], songs started here play there instead ([routePlay]).
  */
 class DeviceLink(
-    http: OkHttpClient,
     private val secure: SecureStore,
     /** Windows: listens and shows the QR code. Phone: scans and connects. */
     val isWindows: Boolean,
@@ -85,9 +92,6 @@ class DeviceLink(
     private val volumeOf: ((PlayerController) -> StateFlow<Float>)? = null,
     private val setVolume: ((PlayerController, Float) -> Unit)? = null,
 ) {
-    private val http = http.newBuilder().connectTimeout(10, TimeUnit.SECONDS).build()
-    // The relay stream stays open: no read timeout (ntfy sends keep-alives about every 45 s).
-    private val stream = http.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val kind = if (isWindows) "windows" else "phone"
     val me: String = secure.get(ME) ?: LinkProtocol.newId().also { secure.put(ME, it) }
@@ -100,6 +104,9 @@ class DeviceLink(
     /** The device that plays for this one ("Memutar di …"); null = this device plays itself. */
     val active: StateFlow<String?> = _active.asStateFlow()
 
+    private val _problems = MutableSharedFlow<LinkProblem>(extraBufferCapacity = 4)
+    val problems: SharedFlow<LinkProblem> = _problems.asSharedFlow()
+
     private val _hostPairing = MutableStateFlow<Pairing?>(null)
     /** Windows: what the QR code holds (null until [ensurePairing]). */
     val hostPairing: StateFlow<Pairing?> = _hostPairing.asStateFlow()
@@ -110,32 +117,41 @@ class DeviceLink(
 
     private var player: PlayerController? = null
     private var running: Job? = null
+    private var watching: Job? = null
     private var server: ServerSocket? = null
+    private var finder: DatagramSocket? = null
     private val stateDirty = Channel<Unit>(Channel.CONFLATED)
-    private val lanRetry = HashMap<String, Channel<Unit>>()
+    private val retries = HashMap<String, Channel<Unit>>()
 
     /** Main thread only. */
     private class Record(val id: String, var name: String, var kind: String) {
-        var lan: LanConn? = null
-        var relayAt = 0L
+        var conn: LinkConnection? = null
         var state: LinkState? = null
         var stateAt = 0L
         var lostAt = 0L
+        var needsScan = false
     }
     private val records = LinkedHashMap<String, Record>()
 
     // ---- Start / stop ----------------------------------------------------------------------
 
-    /** Phone: while the app is open. Windows: from start-up. */
+    /**
+     * Phone: while the app is open. Windows: from start-up. With another player (Android
+     * rebuilt the screen: rotation, dark mode) the connections and [active] stay as they are.
+     */
     fun attach(p: PlayerController) {
         if (player === p && running != null) return
-        detach()
         player = p
+        running?.let { job ->
+            watching?.cancel()
+            watching = scope.launch(job) { watchPlayer(p) }
+            return
+        }
         val job = SupervisorJob(scope.coroutineContext[Job])
         running = job
-        scope.launch(job) { watchPlayer(p) }
+        watching = scope.launch(job) { watchPlayer(p) }
         scope.launch(job) { for (x in stateDirty) { sendStateToAll(); delay(350) } }
-        scope.launch(job) { while (isActive) { delay(15_000); housekeeping() } }
+        scope.launch(job) { while (isActive) { delay(5_000); housekeeping() } }
         if (isWindows) {
             if (secure.get(KEY) != null) startHost()
         } else {
@@ -144,25 +160,39 @@ class DeviceLink(
         publishPeers()
     }
 
-    fun detach() {
+    /** [p]: the player that goes away. When a newer screen attached its own, the link stays. */
+    fun detach(p: PlayerController) {
+        if (player === p) stop()
+    }
+
+    private fun stop() {
         val job = running ?: return
         running = null
+        watching = null
         hostJob = null
-        val old = records.values.toList()
+        val open = records.values.mapNotNull { it.conn }
         records.clear()
         clientJobs.clear()
-        lanRetry.clear()
-        val msg = LinkMessage(type = "bye", from = me)
-        // Say goodbye (best effort), then close everything.
-        scope.launch(NonCancellable) {
-            old.filter { it.lan != null || relayAlive(it) }.forEach { runCatching { withTimeoutOrNull(1500) { sendTo(it, msg) } } }
-            old.forEach { it.lan?.close() }
-        }
-        job.cancel()
-        server?.let { s -> runCatching { s.close() } }; server = null
+        retries.clear()
         player = null
         _active.value = null
+        closeServer()
+        // Say goodbye (best effort), then close everything.
+        scope.launch(NonCancellable) {
+            open.forEach { it.bye() }
+            job.cancel()
+        }
         publishPeers()
+    }
+
+    private suspend fun LinkConnection.bye() {
+        withTimeoutOrNull(1000) { send(LinkMessage(type = "bye", from = me)) }
+        close()
+    }
+
+    private fun closeServer() {
+        server?.let { s -> runCatching { s.close() } }; server = null
+        finder?.let { s -> runCatching { s.close() } }; finder = null
     }
 
     // ---- What the UI calls -----------------------------------------------------------------
@@ -170,18 +200,23 @@ class DeviceLink(
     /** Play / pause / next … on [peerId]. Updates the shown state right away (it's confirmed a moment later). */
     fun command(peerId: String, cmd: String, value: Long = 0) {
         val r = records[peerId] ?: return
+        var send = cmd
         r.state?.let { s ->
             val now = System.currentTimeMillis()
             val pos = peerOf(r).positionAt(now)
+            // What the button showed, not "the other way round": right even if it changed meanwhile.
+            if (cmd == "toggle") send = if (s.playing || s.buffering) "pause" else "play"
             r.state = when (cmd) {
-                "toggle" -> s.copy(playing = !s.playing, positionMs = pos)
+                "toggle" -> s.copy(playing = send == "play", buffering = false, positionMs = pos)
                 "seek" -> s.copy(positionMs = value)
                 "volume" -> s.copy(volume = value / 1000f, positionMs = pos)
-                else -> r.state
+                else -> s
             }
             if (r.state !== s) { r.stateAt = now; publishPeers() }
         }
-        scope.launch { sendTo(r, LinkMessage(type = "cmd", from = me, cmd = cmd, value = value)) }
+        scope.launch {
+            if (!deliver(r, LinkMessage(type = "cmd", from = me, cmd = send, value = value))) problem(r, LinkProblem.Kind.NO_ANSWER)
+        }
     }
 
     /** "Putar di [peerId]": what plays here continues there; this device then controls it. */
@@ -189,22 +224,26 @@ class DeviceLink(
         val r = records[peerId] ?: return
         val p = player ?: return
         val ui = p.ui.value
-        if (ui.track == null) { _active.value = peerId; return }
-        val queue = ui.queue.ifEmpty { listOf(ui.track) }
-        val take = takeMessage(r, queue, ui.queueIndex.coerceIn(queue.indices), shuffle = false, positionMs = p.currentPositionMs())
+        val track = ui.track
+        if (track == null) { _active.value = peerId; return }
+        val (queue, index) = playOrder(ui.queue.ifEmpty { listOf(track) }, ui.queueIndex, ui.shuffle, ui.upcoming)
+        val take = takeMessage(queue, index, p.currentPositionMs()).copy(shuffle = ui.shuffle, repeat = ui.repeatMode)
         scope.launch {
-            if (sendTo(r, take)) {
-                p.pause()
+            // The music here stops only once the other device has it.
+            if (deliver(r, take)) {
+                player?.pause()
                 _active.value = peerId
-            }
+            } else problem(r, LinkProblem.Kind.STAYS_HERE)
         }
     }
 
     /** "Putar di perangkat ini": the music playing on [peerId] continues here. */
     fun pullHere(peerId: String) {
-        val r = records[peerId] ?: return
         _active.value = null
-        scope.launch { sendTo(r, LinkMessage(type = "cmd", from = me, cmd = "send")) }
+        val r = records[peerId] ?: return
+        scope.launch {
+            if (!deliver(r, LinkMessage(type = "cmd", from = me, cmd = "send"))) problem(r, LinkProblem.Kind.NO_ANSWER)
+        }
     }
 
     /** Just control [peerId] (nothing is moved); null = control this device again. */
@@ -214,15 +253,21 @@ class DeviceLink(
 
     /**
      * Called by the player before it starts songs: while another device is active, they play
-     * there instead (true = handled).
+     * there instead (true = handled). [playHere] runs when that device turns out to be gone.
      */
-    fun routePlay(tracks: List<Track>, startIndex: Int, shuffle: Boolean): Boolean {
+    fun routePlay(tracks: List<Track>, startIndex: Int, shuffle: Boolean, playHere: () -> Unit): Boolean {
         val id = _active.value ?: return false
-        val r = records[id]?.takeIf { peerOf(it).connected } ?: return false
+        val r = records[id]?.takeIf { it.conn != null } ?: return false
         if (tracks.isEmpty()) return false
-        val msg = takeMessage(r, tracks, startIndex.coerceIn(tracks.indices), shuffle, positionMs = 0)
-        scope.launch { sendTo(r, msg) }
+        val msg = takeMessage(tracks, startIndex.coerceIn(tracks.indices), positionMs = 0).copy(cmd = if (shuffle) "shuffle" else null)
         player?.pause()
+        scope.launch {
+            if (!deliver(r, msg)) {
+                if (_active.value == id) _active.value = null
+                problem(r, LinkProblem.Kind.PLAYS_HERE)
+                playHere()
+            }
+        }
         return true
     }
 
@@ -231,7 +276,7 @@ class DeviceLink(
     /** Phone: the app came to the front (reconnect right away) or went to the background (try less often). */
     fun setForeground(on: Boolean) {
         foreground = on
-        if (on) lanRetry.values.forEach { it.trySend(Unit) }
+        if (on) retries.values.forEach { it.trySend(Unit) }
     }
 
     /** Windows: the pairing shown as a QR code (made the first time; starts listening). */
@@ -243,22 +288,18 @@ class DeviceLink(
 
     /** Windows: a new key; every phone has to scan again. */
     fun resetPairing() {
-        val wasRunning = running != null
         val p = player
-        records.values.forEach { it.lan?.close() }
-        records.clear()
         secure.put(KEY, LinkProtocol.newKey())
-        detach()
-        if (wasRunning && p != null) attach(p)
+        records.values.forEach { it.conn?.close() }
+        stop()
+        if (p != null) attach(p)
         ensurePairing()
     }
 
     /** Phone: after scanning. Replaces an older pairing with the same laptop. */
     fun pair(p: Pairing) {
-        val list = _pairings.value.filterNot { it.id == p.id } + p
-        savePairings(list)
-        records.remove(p.id)?.lan?.close()
-        lanRetry.remove(p.id)
+        savePairings(_pairings.value.filterNot { it.id == p.id } + p)
+        drop(p.id)
         if (running != null) startClient(p.id)
         publishPeers()
     }
@@ -266,11 +307,19 @@ class DeviceLink(
     /** Phone: forget a laptop. */
     fun forget(id: String) {
         savePairings(_pairings.value.filterNot { it.id == id })
-        records[id]?.let { r -> scope.launch { runCatching { withTimeoutOrNull(1500) { sendTo(r, LinkMessage(type = "bye", from = me)) } }; r.lan?.close() } }
-        records.remove(id)
-        clientJobs.remove(id)?.cancel()
+        drop(id)
         if (_active.value == id) _active.value = null
         publishPeers()
+    }
+
+    private fun drop(id: String) {
+        val conn = records.remove(id)?.conn
+        val job = clientJobs.remove(id)
+        retries.remove(id)
+        scope.launch(NonCancellable) {
+            conn?.bye()
+            job?.cancel()
+        }
     }
 
     // ---- This device's player ---------------------------------------------------------------
@@ -289,18 +338,14 @@ class DeviceLink(
         // A seek: the position jumped away from where it should be.
         var lastPos = p.currentPositionMs()
         var lastAt = System.currentTimeMillis()
-        var lanTick = 0
+        var ticks = 0
         while (isActive) {
             delay(1000)
             val now = System.currentTimeMillis()
             val pos = p.currentPositionMs()
             val expected = if (p.ui.value.isPlaying) lastPos + (now - lastAt) else lastPos
-            if (kotlin.math.abs(pos - expected) > 2500) stateDirty.trySend(Unit)
-            else if (++lanTick >= 10) {
-                // On the local network a fresh position every 10 s keeps the other screen exact.
-                lanTick = 0
-                records.values.filter { it.lan != null }.toList().forEach { sendTo(it, stateMessage(p)) }
-            }
+            // A fresh position every 10 s keeps the other screen exact.
+            if (kotlin.math.abs(pos - expected) > 2500 || ++ticks >= 10) { ticks = 0; stateDirty.trySend(Unit) }
             lastPos = pos; lastAt = now
         }
     }
@@ -323,29 +368,25 @@ class DeviceLink(
     private suspend fun sendStateToAll() {
         val p = player ?: return
         val msg = stateMessage(p)
-        records.values.filter { peerOf(it).connected }.toList().forEach { sendTo(it, msg) }
+        // Side by side: a phone that answers slowly doesn't hold up the others.
+        records.values.mapNotNull { it.conn }.forEach { c -> scope.launch { c.send(msg) } }
     }
 
-    private fun takeMessage(r: Record, queue: List<Track>, index: Int, shuffle: Boolean, positionMs: Long): LinkMessage {
-        // The relay takes small messages only: the song and what comes right after it.
-        val (from, to) = if (r.lan != null) (index - 50).coerceAtLeast(0) to (index + 450).coerceAtMost(queue.size)
-        else index to (index + 15).coerceAtMost(queue.size)
-        return LinkMessage(
-            type = "take", from = me, queue = queue.subList(from, to), index = index - from,
-            positionMs = positionMs, playing = true, cmd = if (shuffle) "shuffle" else null,
-        )
+    private fun takeMessage(queue: List<Track>, index: Int, positionMs: Long): LinkMessage {
+        val from = (index - 50).coerceAtLeast(0)
+        val to = (index + 450).coerceAtMost(queue.size)
+        return LinkMessage(type = "take", from = me, queue = queue.subList(from, to), index = index - from, positionMs = positionMs)
     }
 
     // ---- Messages from other devices --------------------------------------------------------
 
-    private suspend fun handle(r: Record, msg: LinkMessage) {
+    private fun handle(r: Record, msg: LinkMessage) {
         msg.name?.let { r.name = it }
         msg.kind?.let { r.kind = it }
         val p = player
         when (msg.type) {
             "state", "hello" -> msg.state?.let { r.state = it; r.stateAt = System.currentTimeMillis() }
-            "bye" -> { r.lan?.close(); r.lan = null; r.relayAt = 0; r.lostAt = System.currentTimeMillis() }
-            "take" -> if (p != null) scope.launch { playHere(p, msg) }
+            "take" -> if (p != null) scope.launch { takeOver(p, msg) }
             "cmd" -> if (p != null) when (msg.cmd) {
                 "toggle" -> p.togglePlay()
                 "play" -> p.resume()
@@ -356,20 +397,25 @@ class DeviceLink(
                 "volume" -> setVolume?.invoke(p, (msg.value / 1000f).coerceIn(0f, 1f))
                 "shuffle" -> p.toggleShuffle()
                 "repeat" -> p.cycleRepeat()
-                "send" -> transferTo(r.id)
+                "send" -> if (p.ui.value.track != null) transferTo(r.id)
             }
         }
         publishPeers()
     }
 
-    private suspend fun playHere(p: PlayerController, msg: LinkMessage) {
+    /** The other device handed its music over: it continues here. */
+    private suspend fun takeOver(p: PlayerController, msg: LinkMessage) {
         val queue = msg.queue?.takeIf { it.isNotEmpty() } ?: return
         val index = msg.index.coerceIn(queue.indices)
         val got = System.currentTimeMillis()
         _active.value = null
         p.play(queue, index, shuffle = msg.cmd == "shuffle")
+        msg.repeat?.let(p::setRepeat)
+        val id = queue[index].id
+        // (On the phone the new queue arrives a moment later.)
+        withTimeoutOrNull(5_000) { while (p.ui.value.track?.id != id) delay(50) }
+        if (msg.shuffle == true) p.shuffleAsIs()
         if (msg.positionMs > 1500) {
-            val id = queue[index].id
             withTimeoutOrNull(20_000) { while (p.ui.value.track?.id != id || p.ui.value.isBuffering) delay(150) }
             if (p.ui.value.track?.id == id) p.seekTo(msg.positionMs + (System.currentTimeMillis() - got))
         }
@@ -383,77 +429,56 @@ class DeviceLink(
 
     // ---- Sending -----------------------------------------------------------------------------
 
-    private fun keyFor(id: String): String? =
-        if (isWindows) secure.get(KEY) else _pairings.value.firstOrNull { it.id == id }?.key
+    private suspend fun deliver(r: Record, msg: LinkMessage): Boolean = r.conn?.deliver(msg) ?: false
 
-    private fun relayAlive(r: Record) = r.relayAt > 0 && System.currentTimeMillis() - r.relayAt < RELAY_ALIVE_MS
+    private fun problem(r: Record, kind: LinkProblem.Kind) { _problems.tryEmit(LinkProblem(r.name, kind)) }
 
-    private suspend fun sendTo(r: Record, msg: LinkMessage): Boolean {
-        val key = keyFor(r.id) ?: return false
-        r.lan?.let { conn -> if (conn.send(LinkProtocol.seal(key, msg))) return true }
-        if (!relayAlive(r)) return false
-        return publish(LinkProtocol.topic(key), LinkProtocol.seal(key, msg.copy(to = r.id)))
-    }
-
-    private suspend fun publish(topic: String, body: String): Boolean = withContext(Dispatchers.IO) {
-        runCatching {
-            val req = Request.Builder().url("${LinkProtocol.RELAY}/$topic")
-                .header("X-Firebase", "no")
-                .post(body.toRequestBody("text/plain".toMediaType())).build()
-            http.newCall(req).execute().use { it.isSuccessful }
-        }.getOrDefault(false)
-    }
-
-    private fun hello(withAddresses: Boolean = false): LinkMessage = LinkMessage(
+    private fun hello(): LinkMessage = LinkMessage(
         type = "hello", from = me, name = deviceName, kind = kind,
-        hosts = if (withAddresses) localAddresses() else null,
-        port = if (withAddresses) server?.localPort ?: 0 else 0,
+        hosts = if (isWindows) localAddresses() else null,
+        port = if (isWindows) server?.localPort ?: 0 else 0,
     )
 
-    // ---- Windows: listen on the local network + the relay ------------------------------------
+    // ---- Windows: listen on the local network ------------------------------------------------
 
     private var hostJob: Job? = null
 
     private fun startHost() {
         val parent = running ?: return
-        if (hostJob?.isActive == true) return
+        hostJob?.cancel()
+        closeServer()
         val job = SupervisorJob(parent).also { hostJob = it }
-        if (server == null) server = bind()
-        server?.let { ss ->
-            scope.launch(job) {
-                withContext(Dispatchers.IO) {
-                    while (isActive) {
-                        val s = runCatching { ss.accept() }.getOrNull() ?: break
-                        scope.launch(job) { lanSession(s, initiator = false, expected = null) }
-                    }
-                }
+        val ss = bind().also { server = it } ?: return // every port taken: tried again with the QR code
+        scope.launch(job + Dispatchers.IO) {
+            while (isActive) {
+                val s = runCatching { ss.accept() }.getOrNull() ?: break
+                val key = secure.get(KEY)
+                if (key == null) s.close() else scope.launch(job) { session(s, key, expected = null) }
             }
         }
-        val key = secure.get(KEY) ?: return
-        scope.launch(job) {
-            follow(LinkProtocol.topic(key)) { line ->
-                val msg = LinkProtocol.open(key, line) ?: return@follow
-                if (msg.from == me || (msg.to != null && msg.to != me)) return@follow
-                if (msg.type != "hello" && records[msg.from] == null) return@follow
-                val r = upsert(msg.from, msg.name, msg.kind)
-                r.relayAt = System.currentTimeMillis()
-                if (msg.type == "hello") {
-                    // A hello through the relay: that phone isn't on this network (any more).
-                    r.lan?.close(); r.lan = null
-                    // Answer with where to find this laptop now, and what it plays (one message).
-                    val reply = hello(withAddresses = true).copy(to = r.id, state = player?.let { stateMessage(it).state })
-                    publish(LinkProtocol.topic(key), LinkProtocol.seal(key, reply))
-                }
-                handle(r, msg)
-            }
+        val udp = runCatching { DatagramSocket(ss.localPort) }.getOrNull() ?: return
+        finder = udp
+        scope.launch(job + Dispatchers.IO) { answerFinds(udp, ss.localPort) }
+    }
+
+    /** A paired phone asks on the Wi-Fi where this laptop is now. Anyone else gets no answer. */
+    private fun answerFinds(udp: DatagramSocket, port: Int) {
+        val packet = DatagramPacket(ByteArray(2048), 2048)
+        while (!udp.isClosed) {
+            packet.length = 2048
+            if (runCatching { udp.receive(packet) }.isFailure) continue
+            val key = secure.get(KEY) ?: continue
+            val ask = LinkProtocol.open(key, String(packet.data, 0, packet.length)) ?: continue
+            if (ask.type != "find" || ask.nonce == null) continue
+            val line = LinkProtocol.seal(key, LinkMessage(v = 2, type = "here", from = me, sid = ask.nonce, hosts = localAddresses(), port = port)).toByteArray()
+            runCatching { udp.send(DatagramPacket(line, line.size, packet.socketAddress)) }
         }
     }
 
     private fun bind(): ServerSocket? {
         val saved = secure.get(PORT)?.toIntOrNull()
-        val ports = listOfNotNull(saved) + (LinkProtocol.DEFAULT_PORT until LinkProtocol.DEFAULT_PORT + 10)
-        for (port in ports.distinct()) {
-            val s = runCatching { ServerSocket().apply { reuseAddress = true; bind(InetSocketAddress(port)) } }.getOrNull()
+        for (port in (listOfNotNull(saved) + PORTS).distinct()) {
+            val s = runCatching { ServerSocket().apply { bind(InetSocketAddress(port)) } }.getOrNull()
             if (s != null) { secure.put(PORT, port.toString()); return s }
         }
         return null
@@ -473,166 +498,175 @@ class DeviceLink(
         clientJobs.remove(id)?.cancel()
         val p = _pairings.value.firstOrNull { it.id == id } ?: return
         upsert(p.id, p.name, "windows")
-        val retry = Channel<Unit>(Channel.CONFLATED).also { lanRetry[id] = it }
+        val retry = Channel<Unit>(Channel.CONFLATED).also { retries[id] = it }
         clientJobs[id] = scope.launch(job) {
-            var relay: Job? = null
+            var failures = 0
             while (isActive) {
                 val pairing = _pairings.value.firstOrNull { it.id == id } ?: break
-                val socket = connectAny(pairing.hosts, pairing.port)
-                if (socket != null) {
-                    relay?.cancel(); relay = null
-                    records[id]?.relayAt = 0
-                    lanSession(socket, initiator = true, expected = id)
-                    delay(800)
-                    continue
+                val started = System.currentTimeMillis()
+                val end = connect(pairing)
+                val lasted = System.currentTimeMillis() - started
+                val pause = when {
+                    end == End.REJECTED -> {
+                        failures = 0
+                        records[id]?.needsScan = true
+                        publishPeers()
+                        10 * 60_000L
+                    }
+                    end == End.CLOSED && lasted > 5_000 -> { failures = 0; 500L }
+                    // Less and less often: 1 s, 2 s, 4 s … (at once when the app is opened again).
+                    else -> (1_000L shl (failures++).coerceAtMost(7)).coerceAtMost(if (foreground) 20_000 else 120_000)
                 }
-                if (relay == null || !relay.isActive) relay = launch { relayClient(pairing) }
-                // Try the local network again soon (sooner when the laptop told us new addresses).
-                withTimeoutOrNull(if (foreground) 30_000 else 120_000) { retry.receive() }
+                withTimeoutOrNull(pause) { retry.receive() }
             }
         }
     }
 
-    private suspend fun relayClient(p: Pairing) = coroutineScope {
-        val topic = LinkProtocol.topic(p.key)
-        launch {
-            while (isActive) {
-                publish(topic, LinkProtocol.seal(p.key, hello().copy(to = p.id, state = player?.let { stateMessage(it).state })))
-                delay(6 * 60_000L)
+    private suspend fun connect(p: Pairing): End {
+        connectAny(p.hosts, p.port)?.let { return session(it, p.key, expected = p.id) }
+        // Not where it was: the Wi-Fi may have given the laptop another address.
+        val found = find(p) ?: return End.FAILED
+        val socket = connectAny(found.hosts, found.port) ?: return End.FAILED
+        return session(socket, p.key, expected = p.id)
+    }
+
+    private fun remember(id: String, hosts: List<String>, port: Int) {
+        val old = _pairings.value.firstOrNull { it.id == id } ?: return
+        val new = old.copy(hosts = hosts.distinct().take(6), port = if (port > 0) port else old.port)
+        if (new != old) savePairings(_pairings.value.map { if (it.id == id) new else it })
+    }
+
+    /** Asks everyone on the Wi-Fi for laptop [p]; only it can read the question and answer it. */
+    private suspend fun find(p: Pairing): Pairing? = withContext(Dispatchers.IO) {
+        runCatching { DatagramSocket().use { udp -> ask(udp, p) } }.getOrNull()
+    }
+
+    private fun ask(udp: DatagramSocket, p: Pairing): Pairing? {
+        udp.broadcast = true
+        val nonce = LinkProtocol.newId()
+        val line = LinkProtocol.seal(p.key, LinkMessage(v = 2, type = "find", from = me, nonce = nonce)).toByteArray()
+        val targets = broadcastAddresses()
+        val packet = DatagramPacket(ByteArray(4096), 4096)
+        repeat(2) {
+            for (to in targets) for (port in (listOf(p.port) + PORTS).distinct())
+                runCatching { udp.send(DatagramPacket(line, line.size, to, port)) }
+            val until = System.currentTimeMillis() + 800
+            while (true) {
+                val left = until - System.currentTimeMillis()
+                if (left <= 0) break
+                udp.soTimeout = left.toInt()
+                packet.length = 4096
+                try { udp.receive(packet) } catch (_: SocketTimeoutException) { break }
+                val msg = LinkProtocol.open(p.key, String(packet.data, 0, packet.length)) ?: continue
+                if (msg.type != "here" || msg.from != p.id || msg.sid != nonce || msg.port <= 0) continue
+                return p.copy(hosts = (listOfNotNull(packet.address.hostAddress) + msg.hosts.orEmpty()).distinct(), port = msg.port)
             }
         }
-        follow(topic) { line ->
-            val msg = LinkProtocol.open(p.key, line) ?: return@follow
-            if (msg.from != p.id || (msg.to != null && msg.to != me)) return@follow
-            val r = upsert(p.id, msg.name, msg.kind)
-            r.relayAt = System.currentTimeMillis()
-            if (msg.type == "hello" && !msg.hosts.isNullOrEmpty() && (msg.hosts != p.hosts || msg.port != p.port)) {
-                val updated = p.copy(hosts = msg.hosts, port = if (msg.port > 0) msg.port else p.port, name = msg.name ?: p.name)
-                savePairings(_pairings.value.map { if (it.id == p.id) updated else it })
-                lanRetry[p.id]?.trySend(Unit)
-            }
-            handle(r, msg)
-        }
+        return null
     }
 
     /** The first address that answers (all are tried at once). */
     private suspend fun connectAny(hosts: List<String>, port: Int): Socket? = coroutineScope {
         if (hosts.isEmpty() || port <= 0) return@coroutineScope null
         val winner = CompletableDeferred<Socket?>()
+        val open = CopyOnWriteArrayList<Socket>()
         val tries = hosts.map { h ->
+            val s = Socket().also { open += it }
             launch(Dispatchers.IO) {
-                val s = runCatching { Socket().apply { connect(InetSocketAddress(h, port), 2500) } }.getOrNull()
-                if (s != null && !winner.complete(s)) runCatching { s.close() }
+                val ok = runCatching { s.connect(InetSocketAddress(h, port), 2500) }.isSuccess
+                if (!ok || !winner.complete(s)) runCatching { s.close() }
             }
         }
         launch { tries.joinAll(); winner.complete(null) }
-        winner.await().also { coroutineContext.cancelChildren() }
-    }
-
-    // ---- One local-network connection (either side) ------------------------------------------
-
-    private class LanConn(val socket: Socket, private val out: BufferedWriter) {
-        suspend fun send(line: String): Boolean = withContext(Dispatchers.IO) {
-            runCatching { synchronized(out) { out.write(line); out.write("\n"); out.flush() } }.isSuccess
+        var won: Socket? = null
+        try {
+            winner.await().also { won = it }
+        } finally {
+            // Closing the others ends their wait at once (a VPN's address may never answer).
+            open.forEach { if (it !== won) runCatching { it.close() } }
         }
-        fun close() { runCatching { socket.close() } }
     }
 
-    private suspend fun lanSession(socket: Socket, initiator: Boolean, expected: String?) {
+    // ---- One connection (either side) --------------------------------------------------------
+
+    private enum class End { FAILED, REJECTED, CLOSED }
+
+    /** [expected]: the laptop this phone connects to; null on Windows, where phones come in. */
+    private suspend fun session(socket: Socket, key: String, expected: String?): End = coroutineScope {
+        // The reads below wait without listening to cancellation: closing the socket ends them.
+        val closer = launch { try { awaitCancellation() } finally { runCatching { socket.close() } } }
         var record: Record? = null
-        val conn = LanConn(socket, socket.getOutputStream().bufferedWriter())
+        var conn: LinkConnection? = null
         try {
             withContext(Dispatchers.IO) {
                 socket.tcpNoDelay = true
-                socket.soTimeout = 45_000
-                val reader = socket.getInputStream().bufferedReader()
-                val key = (if (isWindows) secure.get(KEY) else expected?.let(::keyFor)) ?: return@withContext
-                if (initiator) conn.send(LinkProtocol.seal(key, hello()))
-                // The first line must be a hello sealed with our key: anything else is a stranger.
-                socket.soTimeout = if (initiator) 45_000 else 8_000
-                val first = LinkProtocol.open(key, reader.readLine() ?: return@withContext) ?: return@withContext
-                if (first.type != "hello" || (expected != null && first.from != expected)) return@withContext
-                socket.soTimeout = 45_000
-                val r = withContext(Dispatchers.Main) {
-                    upsert(first.from, first.name, first.kind).also { r ->
-                        r.lan?.takeIf { it !== conn }?.close()
-                        r.lan = conn
-                        r.lostAt = 0
-                        record = r
-                        publishPeers()
-                    }
+                val c = LinkConnection(socket, key)
+                conn = c
+                suspend fun adopt(hello: LinkMessage): Record = withContext(Dispatchers.Main) {
+                    val r = upsert(hello.from, hello.name, hello.kind)
+                    r.conn?.takeIf { it !== c }?.close()
+                    r.conn = c
+                    r.lostAt = 0
+                    r.needsScan = false
+                    record = r
+                    if (expected != null && !hello.hosts.isNullOrEmpty())
+                        remember(expected, listOfNotNull(c.remoteAddress) + hello.hosts, hello.port)
+                    handle(r, hello)
+                    r
                 }
                 // (The player is read on the main thread: Android's media controller insists.)
-                val now = withContext(Dispatchers.Main) { player?.let { stateMessage(it).state } }
-                conn.send(LinkProtocol.seal(key, (if (initiator) LinkMessage(type = "state", from = me) else hello(withAddresses = true)).copy(state = now)))
-                val pinger = scope.launch(Dispatchers.IO) {
+                suspend fun playing() = withContext(Dispatchers.Main) { player?.let { stateMessage(it).state } }
+
+                val r: Record
+                if (expected != null) {
+                    c.send(hello())
+                    val first = c.readHello(answered = true)
+                    if (first == null || first.from != expected) return@withContext End.FAILED
+                    c.handshakeDone()
+                    r = adopt(first)
+                    c.send(LinkMessage(type = "state", from = me, state = playing()))
+                } else {
+                    val first = c.readHello(answered = false) ?: return@withContext End.FAILED
+                    c.send(hello().copy(state = playing()))
+                    // Shown only once it answered this hello: a recorded one can't.
+                    val next = if (c.modern) c.read() ?: return@withContext End.FAILED else null
+                    c.handshakeDone()
+                    r = adopt(first)
+                    if (next != null && next.from == first.from && next.type == "state") withContext(Dispatchers.Main) { handle(r, next) }
+                }
+                val pinger = scope.launch {
                     while (isActive) {
-                        delay(15_000)
-                        if (!conn.send(LinkProtocol.seal(key, LinkMessage(type = "ping", from = me)))) { conn.close(); break }
+                        delay(LinkConnection.PING_MS)
+                        if (!c.send(LinkMessage(type = "ping", from = me))) { c.close(); break }
                     }
                 }
                 try {
                     while (true) {
-                        val line = reader.readLine() ?: break
-                        val msg = LinkProtocol.open(key, line) ?: continue
+                        val msg = c.read() ?: break
                         if (msg.from != r.id || msg.type == "ping") continue
-                        withContext(Dispatchers.Main) { handle(r, msg) }
                         if (msg.type == "bye") break
+                        withContext(Dispatchers.Main) { if (r.conn === c) handle(r, msg) }
                     }
                 } finally {
                     pinger.cancel()
                 }
+                End.CLOSED
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (_: LinkConnection.Rejected) {
+            End.REJECTED
         } catch (_: Exception) {
+            if (record == null) End.FAILED else End.CLOSED
         } finally {
-            conn.close()
+            conn?.close()
+            closer.cancel()
             withContext(NonCancellable + Dispatchers.Main) {
                 record?.let { r ->
-                    if (r.lan === conn) { r.lan = null; r.lostAt = System.currentTimeMillis() }
-                    if (isWindows && !peerOf(r).connected && records[r.id] === r) records.remove(r.id)
+                    if (r.conn === conn) { r.conn = null; r.lostAt = System.currentTimeMillis() }
+                    if (isWindows && r.conn == null && records[r.id] === r) records.remove(r.id)
                 }
                 publishPeers()
-            }
-        }
-    }
-
-    // ---- Relay stream (shared) ---------------------------------------------------------------
-
-    /** Live messages on [topic]; reconnects after network drops, resuming after the last one seen. */
-    private suspend fun follow(topic: String, onLine: suspend (String) -> Unit) {
-        var since: String? = null
-        var backoff = 1000L
-        while (true) {
-            try {
-                withContext(Dispatchers.IO) {
-                    val from = since ?: (System.currentTimeMillis() / 1000 - 5).toString()
-                    val call = stream.newCall(Request.Builder().url("${LinkProtocol.RELAY}/$topic/json?since=$from").build())
-                    val closeOnCancel = coroutineContext[Job]?.invokeOnCompletion { call.cancel() }
-                    try {
-                        call.execute().use { resp ->
-                            if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                            backoff = 1000L
-                            val source = resp.body!!.source()
-                            while (!source.exhausted()) {
-                                val line = source.readUtf8Line() ?: break
-                                val o = runCatching { LinkProtocol.json.parseToJsonElement(line).jsonObject }.getOrNull() ?: continue
-                                if (o["event"]?.jsonPrimitive?.content != "message") continue
-                                since = o["id"]?.jsonPrimitive?.content ?: since
-                                val body = o["message"]?.jsonPrimitive?.content ?: continue
-                                withContext(Dispatchers.Main) { onLine(body) }
-                            }
-                        }
-                    } finally {
-                        closeOnCancel?.dispose()
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                delay(backoff)
-                backoff = (backoff * 2).coerceAtMost(60_000)
             }
         }
     }
@@ -640,27 +674,19 @@ class DeviceLink(
     // ---- Bookkeeping -------------------------------------------------------------------------
 
     private fun housekeeping() {
-        val now = System.currentTimeMillis()
-        records.values.forEach { r -> if (r.relayAt > 0 && !relayAlive(r)) { r.relayAt = 0; if (r.lan == null) r.lostAt = now } }
-        if (isWindows) records.values.removeAll { !peerOf(it).connected }
         // The device we were controlling stayed away: play here again.
-        _active.value?.let { id ->
-            val r = records[id]
-            if (r == null || (!peerOf(r).connected && r.lostAt > 0 && now - r.lostAt > 20_000)) _active.value = null
-        }
-        publishPeers()
+        val r = records[_active.value ?: return]
+        if (r == null || (r.conn == null && System.currentTimeMillis() - r.lostAt > 20_000)) _active.value = null
     }
 
     private fun peerOf(r: Record) = LinkPeer(
-        id = r.id, name = r.name, kind = r.kind,
-        via = when { r.lan != null -> Via.LAN; relayAlive(r) -> Via.RELAY; else -> null },
-        state = r.state, stateAt = r.stateAt,
+        id = r.id, name = r.name, kind = r.kind, connected = r.conn != null,
+        state = r.state, stateAt = r.stateAt, needsScan = r.needsScan,
     )
 
     private fun publishPeers() {
-        val list = if (isWindows) records.values.map(::peerOf)
-        else _pairings.value.map { p -> records[p.id]?.let(::peerOf) ?: LinkPeer(p.id, p.name, "windows", null, null, 0) }
-        _peers.value = list
+        _peers.value = if (isWindows) records.values.filter { it.conn != null }.map(::peerOf)
+        else _pairings.value.map { p -> records[p.id]?.let(::peerOf) ?: LinkPeer(p.id, p.name, "windows", false, null, 0) }
     }
 
     private fun loadPairings(): List<Pairing> = runCatching {
@@ -677,8 +703,29 @@ class DeviceLink(
         private const val KEY = "link_key"
         private const val PORT = "link_port"
         private const val PAIRINGS = "link_pairings"
-        /** A device on the relay counts as there for this long after its last message. */
-        private const val RELAY_ALIVE_MS = 13 * 60_000L
+        private val PORTS = (LinkProtocol.DEFAULT_PORT until LinkProtocol.DEFAULT_PORT + 10).toList()
+
+        /**
+         * The queue in the order it plays, and where the current song is in it: with shuffle
+         * on, what was played comes first and [upcoming] (queue places) after the current song.
+         */
+        fun playOrder(queue: List<Track>, index: Int, shuffle: Boolean, upcoming: List<Int>): Pair<List<Track>, Int> {
+            val at = index.coerceIn(queue.indices)
+            if (!shuffle) return queue to at
+            val next = upcoming.filter { it in queue.indices && it != at }.distinct()
+            val ahead = next.toSet()
+            val before = queue.indices.filter { it != at && it !in ahead }
+            return (before + at + next).map(queue::get) to before.size
+        }
+
+        /** Where "everyone on this Wi-Fi" is reached. */
+        private fun broadcastAddresses(): List<InetAddress> {
+            val own = runCatching {
+                NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
+                    .flatMap { it.interfaceAddresses }.mapNotNull { it.broadcast }
+            }.getOrDefault(emptyList())
+            return (own + InetAddress.getByName("255.255.255.255")).distinct()
+        }
 
         /** This computer's addresses on the local network (Wi-Fi / Ethernet first). */
         fun localAddresses(): List<String> = runCatching {

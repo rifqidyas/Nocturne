@@ -458,7 +458,7 @@ private fun LinkSettings() {
             val connected = peers.filter { it.connected }
             Text(
                 if (connected.isEmpty()) tr("Kendalikan laptop dari HP dan pindahkan lagu antar perangkat", "Control this laptop from your phone and move songs between them")
-                else tr("Terhubung: ", "Connected: ") + connected.joinToString { it.name + " (" + dev.spooteer.ui.desktop.viaLabel(it.via) + ")" },
+                else tr("Terhubung: ", "Connected: ") + connected.joinToString { it.name },
                 style = MaterialTheme.typography.bodySmall,
             )
         }

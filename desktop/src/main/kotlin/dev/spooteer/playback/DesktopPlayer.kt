@@ -114,7 +114,7 @@ class PlayerController(context: Context) {
     fun play(all: List<Track>, startIndex: Int = 0, shuffle: Boolean = false, asVideo: Boolean = false) {
         if (all.isEmpty()) return
         // Playing on another device ("Memutar di …"): the songs start there.
-        if (c.link.routePlay(all, startIndex, shuffle)) return
+        if (c.link.routePlay(all, startIndex, shuffle) { play(all, startIndex, shuffle, asVideo) }) return
         val start = all.getOrNull(startIndex.coerceIn(all.indices))
         if (start != null && c.store.isUnavailable(start.id)) {
             android.widget.Toast.makeText(null, tr("\"${start.title}\" tidak ada di YouTube Music. Pilih sumbernya lewat menu ⋮.", "\"${start.title}\" isn't on YouTube Music. Choose a source from the ⋮ menu."),
@@ -158,7 +158,7 @@ class PlayerController(context: Context) {
      * right after the current song and starts; the rest of the queue plays after it as before.
      */
     fun playNow(track: Track) {
-        if (c.link.routePlay(listOf(track), 0, false)) return
+        if (c.link.routePlay(listOf(track), 0, false) { playNow(track) }) return
         if (c.store.isUnavailable(track.id)) {
             android.widget.Toast.makeText(null, tr("\"${track.title}\" tidak ada di YouTube Music. Pilih sumbernya lewat menu ⋮.", "\"${track.title}\" isn't on YouTube Music. Choose a source from the ⋮ menu."),
                 android.widget.Toast.LENGTH_LONG).show()
@@ -233,6 +233,16 @@ class PlayerController(context: Context) {
         items += current
         items += rest
         index = 0
+    }
+
+    /** Shuffle on, for a queue handed over in its shuffled order: the songs keep that order. */
+    fun shuffleAsIs() {
+        shuffle = true
+        publish()
+    }
+
+    fun setRepeat(mode: Int) {
+        repeat(3) { if (repeatMode != mode) cycleRepeat() }
     }
 
     fun cycleRepeat() {

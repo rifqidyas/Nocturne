@@ -80,7 +80,7 @@ class AppContainer(private val context: Context) {
     val link by lazy {
         val name = System.getenv("COMPUTERNAME")?.takeIf { it.isNotBlank() } ?: "Windows"
         dev.spooteer.data.connect.DeviceLink(
-            http, secure, isWindows = true, deviceName = name,
+            secure, isWindows = true, deviceName = name,
             volumeOf = { it.volume }, setVolume = { p, v -> p.setVolume(v) },
         )
     }

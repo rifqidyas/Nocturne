@@ -63,7 +63,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        container.link.detach()
+        // Rotating or switching to the dark theme builds a new screen right away: the laptop stays connected.
+        if (!isChangingConfigurations) container.link.detach(player)
         player.release()
         super.onDestroy()
     }

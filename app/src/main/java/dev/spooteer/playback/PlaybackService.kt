@@ -274,6 +274,7 @@ class PlaybackService : MediaSessionService() {
             if (controller.packageName != packageName) return super.onConnect(session, controller)
             val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                 .add(SessionCommand(QueueOrder.MOVE, Bundle.EMPTY))
+                .add(SessionCommand(QueueOrder.KEEP, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(commands).build()
         }
@@ -284,6 +285,12 @@ class PlaybackService : MediaSessionService() {
             customCommand: SessionCommand,
             args: Bundle,
         ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction == QueueOrder.KEEP) {
+                val p = player
+                p.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(IntArray(p.mediaItemCount) { it }, System.nanoTime()))
+                p.shuffleModeEnabled = true
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
             if (customCommand.customAction != QueueOrder.MOVE) return super.onCustomCommand(session, controller, customCommand, args)
             val order = args.getIntArray(QueueOrder.KEY_ORDER)?.toList()
             val ok = order != null && reorderUpcoming(order)

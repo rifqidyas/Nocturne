@@ -1,14 +1,14 @@
 package dev.spooteer
 
+import dev.spooteer.data.connect.DeviceLink
 import dev.spooteer.data.connect.LinkMessage
 import dev.spooteer.data.connect.LinkPeer
 import dev.spooteer.data.connect.LinkProtocol
 import dev.spooteer.data.connect.LinkState
 import dev.spooteer.data.connect.Pairing
-import dev.spooteer.data.connect.Via
 import dev.spooteer.data.model.Track
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,13 +25,14 @@ class LinkProtocolTest {
         assertNull(LinkProtocol.open(key, "not a message"))
     }
 
-    @Test fun tamperedOrOldMessagesAreRejected() {
+    @Test fun tamperedMessagesAreRejected() {
         val line = LinkProtocol.seal(key, LinkMessage(type = "cmd", from = "a", cmd = "next"))
         val bytes = java.util.Base64.getDecoder().decode(line)
         bytes[bytes.size - 1] = (bytes[bytes.size - 1].toInt() xor 1).toByte()
         assertNull(LinkProtocol.open(key, java.util.Base64.getEncoder().encodeToString(bytes)))
-        val old = LinkProtocol.seal(key, LinkMessage(type = "cmd", from = "a", cmd = "next", at = System.currentTimeMillis() - 60 * 60_000L))
-        assertNull(LinkProtocol.open(key, old))
+        val msg = LinkMessage(type = "cmd", from = "a", cmd = "next", at = 1_000_000_000)
+        assertTrue(LinkProtocol.isFresh(msg, now = 1_000_000_000 + 60_000))
+        assertFalse(LinkProtocol.isFresh(msg, now = 1_000_000_000 + 60 * 60_000))
     }
 
     @Test fun pairingSurvivesTheQrCode() {
@@ -41,25 +42,19 @@ class LinkProtocolTest {
         assertNull(LinkProtocol.parsePairing("nocturne://link?v=1&id=x&k=short"))
     }
 
-    @Test fun topicComesFromTheKey() {
-        assertEquals(LinkProtocol.topic(key), LinkProtocol.topic(key))
-        assertNotEquals(LinkProtocol.topic(key), LinkProtocol.topic(LinkProtocol.newKey()))
-        assertTrue(LinkProtocol.topic(key).startsWith("nocturne-link-"))
-    }
-
-    @Test fun relayMessagesStaySmall() {
-        // A hand-over through the relay carries 15 songs; ntfy keeps messages up to 4 KB.
-        val songs = (1..15).map {
-            Track("sp:${"x".repeat(22)}$it", "A fairly long song title number $it", listOf("Some Artist", "Another One"),
-                album = "An album name", artworkUrl = "https://i.scdn.co/image/ab67616d0000b273${"f".repeat(24)}$it", durationMs = 215_000)
-        }
-        val line = LinkProtocol.seal(key, LinkMessage(type = "take", from = "phone-id-123", queue = songs, index = 0, positionMs = 12_345))
-        assertTrue("${line.length} bytes", line.length < 3800)
+    /** Handing over with shuffle on: what was played first, then the songs in their shuffled order. */
+    @Test fun queueIsHandedOverInPlayOrder() {
+        val songs = (0..5).map { Track("t$it", "$it", listOf("a")) }
+        val (queue, index) = DeviceLink.playOrder(songs, index = 4, shuffle = true, upcoming = listOf(1, 5, 0))
+        assertEquals(listOf("t2", "t3", "t4", "t1", "t5", "t0"), queue.map { it.id })
+        assertEquals("t4", queue[index].id)
+        assertEquals(songs to 4, DeviceLink.playOrder(songs, index = 4, shuffle = false, upcoming = listOf(5)))
+        assertEquals("t5", DeviceLink.playOrder(songs, index = 9, shuffle = true, upcoming = listOf(9)).let { (q, i) -> q[i].id })
     }
 
     @Test fun positionCountsOnWhilePlaying() {
         val s = LinkState(track = Track("yt:a", "t", listOf("a")), playing = true, positionMs = 10_000, durationMs = 60_000)
-        val peer = LinkPeer("id", "Laptop", "windows", Via.LAN, s, stateAt = 1_000)
+        val peer = LinkPeer("id", "Laptop", "windows", true, s, stateAt = 1_000)
         assertEquals(15_000, peer.positionAt(6_000))
         assertEquals(60_000, peer.positionAt(500_000))
         assertEquals(10_000, peer.copy(state = s.copy(playing = false)).positionAt(6_000))

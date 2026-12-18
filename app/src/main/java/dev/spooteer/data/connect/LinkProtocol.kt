@@ -7,7 +7,6 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.net.URLDecoder
 import java.net.URLEncoder
-import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.zip.GZIPInputStream
@@ -31,29 +30,41 @@ data class LinkState(
 )
 
 /**
- * One message between the phone and Windows (the same on the local network and through the relay).
+ * One message between the phone and Windows, over the local network.
  * [type]: "hello" (who I am), "state" (what I play), "cmd" (do [cmd]), "take" (play [queue] here),
- * "ping" (still there), "bye" (closing).
+ * "ack" (got message [ref]), "go" (still wanted: do [ref] now), "ping" (still there), "bye" (closing). Looking for the laptop's
+ * new address: "find" (the phone, to everyone on the Wi-Fi) and "here" (the laptop's answer).
  */
 @Serializable
 data class LinkMessage(
+    /** 2 since Nocturne 2.0.0 ([nonce], [sid], [seq], [id]); 1 before that. */
     val v: Int = 1,
     val type: String,
     val from: String,
-    /** Sender's clock, ms: old messages (replays) are ignored. */
+    /** Sender's clock, ms. */
     val at: Long = System.currentTimeMillis(),
-    /** Relay only: the device it's meant for (null = every device on this pairing). */
-    val to: String? = null,
+    /** "hello" / "find": a random value the other side has to repeat as [sid]. */
+    val nonce: String? = null,
+    /** The receiver's own [nonce]: sealed for this connection, not recorded from another one. */
+    val sid: String? = null,
+    /** Counts up within a connection: the same line sent twice is ignored. */
+    val seq: Long = 0,
+    /** Asks for an "ack" (commands and hand-overs): without one the sender knows it didn't arrive. It is done at "go". */
+    val id: String? = null,
+    val ref: String? = null,
     val name: String? = null,
     val kind: String? = null,
     val state: LinkState? = null,
     /** toggle, play, pause, next, prev, seek (value = ms), volume (value = 0..1000), shuffle, repeat, send (hand your music to me). */
     val cmd: String? = null,
     val value: Long = 0,
+    /** "take": the songs in the order they play, already mixed when [shuffle] is true. */
     val queue: List<Track>? = null,
     val index: Int = 0,
     val positionMs: Long = 0,
     val playing: Boolean = true,
+    val shuffle: Boolean? = null,
+    val repeat: Int? = null,
     /** Windows' current local addresses, so the phone finds it again after the address changes. */
     val hosts: List<String>? = null,
     val port: Int = 0,
@@ -71,7 +82,6 @@ data class Pairing(
 )
 
 object LinkProtocol {
-    const val RELAY = "https://ntfy.sh"
     const val SCHEME = "nocturne://link"
     const val DEFAULT_PORT = 47317
 
@@ -82,12 +92,6 @@ object LinkProtocol {
 
     fun newKey(): String = ByteArray(32).also(random::nextBytes).let(b64::encodeToString)
     fun newId(): String = ByteArray(9).also(random::nextBytes).let(b64::encodeToString)
-
-    /** Relay topic of a pairing: derived from the secret, so nobody else can guess it. */
-    fun topic(key: String): String {
-        val d = MessageDigest.getInstance("SHA-256").digest(unb64.decode(key) + "nocturne-link-topic".toByteArray())
-        return "nocturne-link-" + d.take(16).joinToString("") { "%02x".format(it) }
-    }
 
     /** The text inside the QR code on Windows. */
     fun pairingUri(p: Pairing): String = buildString {
@@ -130,8 +134,8 @@ object LinkProtocol {
         return Base64.getEncoder().encodeToString(nonce + cipher.doFinal(plain))
     }
 
-    /** null: not from a device with this key (or damaged / too old). */
-    fun open(key: String, line: String, now: Long = System.currentTimeMillis()): LinkMessage? = runCatching {
+    /** null: not from a device with this key (or damaged). Its age is not checked, see [isFresh]. */
+    fun open(key: String, line: String): LinkMessage? = runCatching {
         val raw = Base64.getDecoder().decode(line.trim())
         if (raw.size < 12 + 16) return null
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -139,8 +143,14 @@ object LinkProtocol {
         cipher.updateAAD(aad)
         val plain = cipher.doFinal(raw, 12, raw.size - 12)
         val text = GZIPInputStream(ByteArrayInputStream(plain)).use { it.readBytes().decodeToString() }
-        json.decodeFromString(LinkMessage.serializer(), text).takeIf { kotlin.math.abs(now - it.at) < MAX_AGE_MS }
+        json.decodeFromString(LinkMessage.serializer(), text)
     }.getOrNull()
+
+    /** For Nocturne before 2.0.0, which can't repeat a [LinkMessage.nonce]: refuses old recordings. */
+    fun isFresh(msg: LinkMessage, now: Long = System.currentTimeMillis()): Boolean = kotlin.math.abs(now - msg.at) < MAX_AGE_MS
+
+    /** The plain answer to a hello sealed with another key: "Buat kode baru" was used, scan again. */
+    const val REJECTED = "nocturne-link: scan again"
 
     /** Clocks of a phone and a laptop can be a little apart; anything older is a replay. */
     const val MAX_AGE_MS = 10 * 60_000L

@@ -181,6 +181,7 @@ fun DesktopRoot(player: PlayerController, desktopNav: DesktopNav) {
     val playing = ui.track != null
     // A phone playing (chosen with "Putar di …", or while nothing plays here): its card instead.
     val remote = dev.spooteer.ui.components.rememberRemotePeer(ui.isPlaying)
+    dev.spooteer.ui.components.LinkProblemToasts()
     val artTarget by dev.spooteer.ui.theme.rememberArtworkColor(ui.track?.artworkUrl, dev.spooteer.ui.theme.Sp.Accent)
     val artColor = androidx.compose.animation.animateColorAsState(artTarget, androidx.compose.animation.core.tween(700), label = "art")
 

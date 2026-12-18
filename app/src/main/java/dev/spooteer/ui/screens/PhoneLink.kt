@@ -1,7 +1,13 @@
 package dev.spooteer.ui.screens
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -35,6 +42,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MoreVert
@@ -84,6 +92,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -93,7 +102,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -105,11 +116,11 @@ import com.journeyapps.barcodescanner.DefaultDecoderFactory
 import dev.spooteer.container
 import dev.spooteer.data.connect.LinkPeer
 import dev.spooteer.data.connect.LinkProtocol
-import dev.spooteer.data.connect.Via
 import dev.spooteer.i18n.tr
 import dev.spooteer.playback.PlayerController
 import dev.spooteer.ui.components.CoverArt
 import dev.spooteer.ui.components.SmoothSeekBar
+import dev.spooteer.ui.components.LinkProblemToasts
 import dev.spooteer.ui.components.formatTime
 import dev.spooteer.ui.components.rememberPeerPosition
 import dev.spooteer.ui.theme.Sp
@@ -120,12 +131,6 @@ import kotlinx.coroutines.launch
 object LinkSheets {
     var devices by mutableStateOf(false)
     var remote by mutableStateOf(false)
-}
-
-private fun viaText(via: Via?) = when (via) {
-    Via.LAN -> tr("Wi-Fi yang sama", "Same Wi-Fi")
-    Via.RELAY -> tr("Lewat internet", "Over the internet")
-    null -> tr("Tidak terhubung", "Not connected")
 }
 
 /**
@@ -191,9 +196,10 @@ fun DevicesSheet(player: PlayerController, onScan: () -> Unit, onDismiss: () -> 
                 DeviceItem(
                     Icons.Default.Computer, p.name,
                     subtitle = when {
-                        !p.connected -> tr("Tidak terhubung · buka Nocturne di laptop", "Not connected · open Nocturne on the laptop")
+                        p.needsScan -> tr("Kode laptop sudah diganti · ketuk untuk memindai lagi", "The laptop has a new code · tap to scan again")
+                        !p.connected -> tr("Tidak terhubung · buka Nocturne di laptop, Wi-Fi yang sama", "Not connected · open Nocturne on the laptop, same Wi-Fi")
                         t != null -> "${t.title} · ${t.artistLine}"
-                        else -> tr("Siap · ", "Ready · ") + viaText(p.via)
+                        else -> tr("Siap", "Ready")
                     },
                     selected = active == p.id, playing = p.state?.playing == true && p.connected,
                     dot = if (p.connected) Sp.Accent else Sp.TextMuted,
@@ -201,14 +207,15 @@ fun DevicesSheet(player: PlayerController, onScan: () -> Unit, onDismiss: () -> 
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, tr("Opsi", "Options"), tint = Sp.TextDim) }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Sp.CardHigh, shape = RoundedCornerShape(14.dp)) {
-                                if (p.connected) DropdownMenuItem(text = { Text(viaText(p.via)) }, onClick = { menu = false }, enabled = false)
                                 DropdownMenuItem(text = { Text(tr("Lupakan laptop ini", "Forget this laptop")) }, onClick = { menu = false; link.forget(p.id) })
                             }
                         }
                     },
                 ) {
-                    if (!p.connected) {
-                        Toast.makeText(context, tr("${p.name} belum terhubung. Pastikan Nocturne terbuka di laptop.", "${p.name} isn't connected. Make sure Nocturne is open on the laptop."), Toast.LENGTH_SHORT).show()
+                    if (p.needsScan) {
+                        scope.launch { state.hide(); onScan() }
+                    } else if (!p.connected) {
+                        Toast.makeText(context, tr("${p.name} belum terhubung. Pastikan Nocturne terbuka di laptop dan Wi-Fi-nya sama.", "${p.name} isn't connected. Make sure Nocturne is open on the laptop, on the same Wi-Fi."), Toast.LENGTH_SHORT).show()
                     } else {
                         // What plays here moves to the laptop; otherwise just control what the laptop plays.
                         if (ui.track != null && active != p.id && (ui.isPlaying || p.state?.track == null)) link.transferTo(p.id) else link.select(p.id)
@@ -341,7 +348,6 @@ fun RemotePlayerSheet(peer: LinkPeer, onDismiss: () -> Unit) {
                 Text(tr("Memutar di ${peer.name}", "Playing on ${peer.name}"), color = Sp.Aqua, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(viaText(peer.via), color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
             Spacer(Modifier.height(18.dp))
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 CoverArt(track?.artworkUrl, minOf(maxWidth, 300.dp), shape = RoundedCornerShape(22.dp))
@@ -418,6 +424,12 @@ private fun SheetButton(icon: ImageVector, text: String, modifier: Modifier, pri
     }
 }
 
+private tailrec fun activityOf(context: Context): Activity? = when (context) {
+    is Activity -> context
+    is ContextWrapper -> activityOf(context.baseContext)
+    else -> null
+}
+
 // ---- QR scanner ------------------------------------------------------------------------------
 
 /** "Hubungkan laptop": the camera looks for the QR code Nocturne shows on Windows. */
@@ -430,25 +442,38 @@ fun LinkScanScreen(nav: NavHostController) {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
     var asked by remember { mutableStateOf(false) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; asked = true }
+    // After "Don't allow" twice Android no longer asks: only its settings page can change it.
+    var blocked by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        granted = it
+        asked = true
+        blocked = !it && activityOf(context)?.let { a -> !ActivityCompat.shouldShowRequestPermissionRationale(a, Manifest.permission.CAMERA) } == true
+    }
+    // Back from the settings page: the camera may be allowed now.
+    LifecycleResumeEffect(Unit) {
+        granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        onPauseOrDispose { }
+    }
     LaunchedEffect(Unit) { if (!granted) ask.launch(Manifest.permission.CAMERA) }
     var wrong by remember { mutableStateOf(false) }
     var done by remember { mutableStateOf(false) }
     LaunchedEffect(wrong) { if (wrong) { delay(2500); wrong = false } }
+    val clipboard = LocalClipboardManager.current
+    fun use(text: String) {
+        if (done) return
+        val p = LinkProtocol.parsePairing(text)
+        if (p == null) { wrong = true; return }
+        done = true
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        link.pair(p)
+        Toast.makeText(context, tr("Menghubungkan ke ${p.name}…", "Connecting to ${p.name}…"), Toast.LENGTH_SHORT).show()
+        nav.popBackStack()
+        LinkSheets.devices = true
+    }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (granted) {
-            CameraScanner(Modifier.fillMaxSize()) { text ->
-                if (done) return@CameraScanner
-                val p = LinkProtocol.parsePairing(text)
-                if (p == null) { wrong = true; return@CameraScanner }
-                done = true
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                link.pair(p)
-                Toast.makeText(context, tr("Menghubungkan ke ${p.name}…", "Connecting to ${p.name}…"), Toast.LENGTH_SHORT).show()
-                nav.popBackStack()
-                LinkSheets.devices = true
-            }
+            CameraScanner(Modifier.fillMaxSize(), ::use)
             ScanFrame(Modifier.fillMaxSize())
         } else if (asked) {
             Column(Modifier.align(Alignment.Center).padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -457,8 +482,11 @@ fun LinkScanScreen(nav: NavHostController) {
                 Text(tr("Izinkan kamera untuk memindai kode QR di laptop.", "Allow the camera to scan the QR code on your laptop."),
                     color = Color.White, textAlign = TextAlign.Center, fontSize = 15.sp)
                 Spacer(Modifier.height(18.dp))
-                Box(Modifier.clip(RoundedCornerShape(50)).background(Sp.Accent).clickable { ask.launch(Manifest.permission.CAMERA) }.padding(horizontal = 22.dp, vertical = 12.dp)) {
-                    Text(tr("Izinkan kamera", "Allow camera"), color = Sp.OnAccent, fontWeight = FontWeight.SemiBold)
+                Box(Modifier.clip(RoundedCornerShape(50)).background(Sp.Accent).clickable {
+                    if (blocked) context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                    else ask.launch(Manifest.permission.CAMERA)
+                }.padding(horizontal = 22.dp, vertical = 12.dp)) {
+                    Text(if (blocked) tr("Buka setelan izin", "Open permission settings") else tr("Izinkan kamera", "Allow camera"), color = Sp.OnAccent, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -478,7 +506,7 @@ fun LinkScanScreen(nav: NavHostController) {
                 .clip(RoundedCornerShape(20.dp)).background(Color(0xE6101A28)).padding(18.dp),
         ) {
             AnimatedVisibility(wrong, enter = fadeIn(tween(150)), exit = fadeOut(tween(200))) {
-                Text(tr("Ini bukan kode dari Nocturne. Coba kode di layar laptop.", "That's not a Nocturne code. Try the one on your laptop screen."),
+                Text(tr("Ini bukan kode dari Nocturne. Pakai kode di layar laptop.", "That's not a Nocturne code. Use the one on your laptop screen."),
                     color = Color(0xFFFF9B8F), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
             }
             Text(tr("Arahkan kamera ke kode QR di laptop", "Point the camera at the QR code on your laptop"),
@@ -488,6 +516,16 @@ fun LinkScanScreen(nav: NavHostController) {
                     "In Nocturne for Windows: click the devices icon in the player → Connect a phone, or Settings → Phone → Show QR code."),
                 color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp),
             )
+            Row(
+                Modifier.padding(top = 8.dp).heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                    .clickable { use(clipboard.getText()?.text.orEmpty()) }.padding(end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.ContentPaste, null, tint = Sp.Accent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(tr("Kamera bermasalah? Tempel kode yang disalin dari laptop", "Camera trouble? Paste the code copied on the laptop"),
+                    color = Sp.Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
@@ -555,6 +593,7 @@ private fun ScanFrame(modifier: Modifier) {
 /** Hosts the sheets above everything (called once from SpooteerRoot). */
 @Composable
 fun LinkSheetsHost(player: PlayerController, remote: LinkPeer?, nav: NavHostController) {
+    LinkProblemToasts()
     if (LinkSheets.devices) DevicesSheet(player, onScan = { LinkSheets.devices = false; nav.navigate("link-scan") }, onDismiss = { LinkSheets.devices = false })
     if (LinkSheets.remote) {
         if (remote != null) dev.spooteer.ui.theme.ForceDarkColors { RemotePlayerSheet(remote) { LinkSheets.remote = false } }
