@@ -1,5 +1,7 @@
 package dev.spooteer.ui.screens
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -76,7 +78,6 @@ import dev.spooteer.ui.components.Dim
 import dev.spooteer.ui.components.ErrorBox
 import dev.spooteer.ui.components.LoadingBox
 import dev.spooteer.ui.components.SectionTitle
-import dev.spooteer.ui.components.ShortcutTile
 import dev.spooteer.ui.components.VideoCarousel
 import dev.spooteer.ui.components.pressScale
 import dev.spooteer.ui.navigation.openCollection
@@ -109,44 +110,40 @@ private const val FOR_YOU = ""
 fun HomeScreen(player: PlayerController, nav: NavHostController) {
     val c = LocalContext.current.container
     val local by c.store.state.collectAsStateWithLifecycle()
-    val ytm by c.ytmAccount.state.collectAsStateWithLifecycle()
-    val signedIn = ytm as? dev.spooteer.data.ytmusic.YtmAccountState.SignedIn
+    // First read in the background: it decrypts the saved session, and this is the first screen.
+    val account by androidx.compose.runtime.produceState(c.account.stateIfRead) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { c.account.state }.collect { value = it }
+    }
+    val signedIn = account as? dev.spooteer.data.account.AccountState.SignedIn
+    val photo by c.sync.photo.collectAsStateWithLifecycle()
     var mood by rememberSaveable { mutableStateOf(FOR_YOU) }
     // Reloads when the language changes (YouTube Music's shelves and moods are in that language).
     val (home, retry, refreshHome) = rememberRefreshableLoad(
-        "home", Lang.youtubeCode, signedIn != null, fresh = { c.youtubeMusic.homeFeed(fresh = true) },
+        "home", Lang.youtubeCode, fresh = { c.youtubeMusic.homeFeed(fresh = true) },
     ) { c.youtubeMusic.homeFeed() }
     // "Untukmu" from what you listen to (null until you've played/liked a few songs: YouTube Music's Home then).
     val (forYou, refreshForYou) = rememberForYou()
-    // Signed in to YouTube Music: your playlists there also appear under "Koleksimu".
-    val accountBlock: suspend () -> List<CollectionRef> = {
-        if (c.ytmAccount.isSignedIn) c.youtubeMusic.library().filter { it.kind == CollectionType.PLAYLIST } else emptyList()
-    }
-    val (accountPlaylists, _, refreshAccount) = rememberRefreshableLoad("home-account", signedIn != null, fresh = accountBlock, block = accountBlock)
     // Mood chips come from YouTube Music itself (Senang, Bersantai, Fokus, ...).
     val moods = (home.value as? Load.Ok)?.data?.moods.orEmpty()
     val chipKeys = listOf(FOR_YOU) + moods.map { it.title }
     val chipLabels = listOf(tr("Untukmu", "For you")) + moods.map { it.title }
 
-    val name = signedIn?.name
-    val photo = signedIn?.photoUrl
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Play a whole collection straight from Home (local lists instantly, others after loading).
     val playRef: (CollectionRef) -> Unit = { ref -> playCollection(context, player, ref, scope) }
 
-    // Pull down to load a fresh Home (and your YouTube Music playlists).
+    // Pull down to load a fresh Home.
     PullRefresh(onRefresh = {
         kotlinx.coroutines.coroutineScope {
             launch { refreshHome() }
             launch { refreshForYou() }
-            launch { refreshAccount() }
         }
     }) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChromePadding)) {
         item(key = "header") {
             Header(
-                name = name, photo = photo,
+                account = signedIn, photo = photo,
                 onAccount = { nav.navigate("settings") },
                 onSearch = { nav.goToTab("search") },
                 onLiked = { nav.openCollection(LikedRef) },
@@ -173,13 +170,12 @@ fun HomeScreen(player: PlayerController, nav: NavHostController) {
             FeaturedPager(hero.items.take(6), onOpen = { nav.openCollection(it) }, onPlay = playRef)
         }
 
-        // Your lists (liked, downloads, imported & account playlists) as rows with a play button.
+        // Your lists (liked, downloads, your playlists, saved ones) as rows with a play button.
         val mine = buildList {
             add(LikedRef.copy(subtitle = "Playlist • " + tr("${local.liked.size} lagu", "${local.liked.size} songs")))
             if (local.downloaded.isNotEmpty()) add(DownloadsRef.copy(subtitle = tr("${local.downloaded.size} lagu • bisa diputar offline",
                 "${local.downloaded.size} songs • play offline")))
             addAll(local.playlists.map { it.ref() })
-            (accountPlaylists.value as? Load.Ok)?.data?.let { addAll(it) }
             addAll(local.saved)
         }.distinctBy { it.id }
         item(key = "mine-title") {
@@ -199,9 +195,6 @@ fun HomeScreen(player: PlayerController, nav: NavHostController) {
             Carousel(tr("Baru saja diputar", "Recently played"), refs) { ref ->
                 player.play(songsRecent, songsRecent.indexOfFirst { "recent:${it.id}" == ref.id }.coerceAtLeast(0))
             }
-        }
-        (accountPlaylists.value as? Load.Ok)?.data?.takeIf { it.isNotEmpty() }?.let { lists ->
-            item(key = "account") { Carousel(tr("Playlist YouTube Music kamu", "Your YouTube Music playlists"), lists) { nav.openCollection(it) } }
         }
         if (personal != null) items(personal.sections.filter { it !== hero }.distinctBy { it.title }, key = { "fy-${it.title}" }) { s -> HomeSectionView(s, player, nav) }
         else if (forYouLoading) item(key = "loading") { LoadingBox() }
@@ -280,11 +273,11 @@ private fun MoodSections(mood: Mood, player: PlayerController, nav: NavHostContr
  */
 @Composable
 private fun Header(
-    name: String?, photo: String?, onAccount: () -> Unit, onSearch: () -> Unit, onLiked: () -> Unit, onTogether: () -> Unit,
+    account: dev.spooteer.data.account.AccountState.SignedIn?, photo: ByteArray?, onAccount: () -> Unit, onSearch: () -> Unit, onLiked: () -> Unit, onTogether: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = Dim.ScreenPad, end = Dim.ScreenPad, top = 14.dp, bottom = 14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Avatar(name, photo, onAccount)
+            Avatar(account, photo, onAccount)
             Spacer(Modifier.weight(1f))
             // "Dengar bersama" (blue while a session is on).
             // "Hubungkan ke perangkat" (laptop with Nocturne for Windows).
@@ -421,13 +414,13 @@ fun NavHostController.goToTab(route: String) = navigate(route) {
 }
 
 @Composable
-private fun Avatar(name: String?, photo: String?, onClick: () -> Unit) {
+private fun Avatar(account: dev.spooteer.data.account.AccountState.SignedIn?, photo: ByteArray?, onClick: () -> Unit) {
     Box(
         Modifier.size(44.dp).clip(CircleShape).background(Sp.Accent).pressScale(onClick),
         contentAlignment = Alignment.Center,
     ) {
-        if (photo != null) {
-            AsyncImage(photo, tr("Akun", "Account"), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        if (account != null) {
+            Box(Modifier.semantics { contentDescription = tr("Akun dan pengaturan", "Account and settings") }) { ProfileAvatar(photo, account.photoUrl, account.name, 44.dp) }
         } else {
             Icon(painterResource(R.drawable.ic_wave_mark), tr("Pengaturan", "Settings"), tint = Sp.OnAccent, modifier = Modifier.size(26.dp))
         }

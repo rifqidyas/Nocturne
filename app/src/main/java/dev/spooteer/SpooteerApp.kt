@@ -41,6 +41,7 @@ class SpooteerApp : Application(), SingletonImageLoader.Factory {
             log.info(dev.spooteer.data.log.LogArea.APP, tr("Nocturne dibuka, versi ", "Nocturne opened, version ") + BuildConfig.VERSION_NAME)
             runCatching { logLastExit() }
             runCatching { dev.spooteer.data.log.LogWatch.start(container, CoroutineScope(SupervisorJob() + Dispatchers.IO)) }
+            runCatching { container.endOldYouTubeSession() }
             // Old Spotify cache entries may contain a wrong match's audio: remove them.
             runCatching { container.dropLegacyStreamCache() }
             // Downloads made with an old (unverified) match are downloaded again, correctly.

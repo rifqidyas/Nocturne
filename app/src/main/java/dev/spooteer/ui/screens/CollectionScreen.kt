@@ -46,7 +46,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,7 +68,6 @@ import dev.spooteer.data.model.CollectionRef
 import dev.spooteer.data.model.CollectionType
 import dev.spooteer.data.model.Track
 import dev.spooteer.data.local.LocalStore
-import dev.spooteer.data.local.PlaylistOrder
 import dev.spooteer.ui.components.DragHandle
 import dev.spooteer.ui.components.rememberDragOrder
 import dev.spooteer.ui.components.trackKeys
@@ -152,28 +150,14 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
         if (sort == null) tracks.withIndex().toList()
         else sortTracks(tracks, sort, newestFirst = ref.kind == CollectionType.LIKED, addOrder = localPlaylist?.addOrder)
     }
-    // Songs move by their "≡" handle in your own order ("Urutan kustom"): playlists stored here,
-    // and your own YouTube Music playlists (the new order is saved on YouTube).
-    val editIds = (detail as? Load.Ok)?.data?.editIds?.takeIf { it.size == tracks.size }
-    val canMove = sort?.by == SortBy.CUSTOM && downloadSections == null && tracks.size > 1 && (localPlaylist != null || editIds != null)
+    // Songs move by their "≡" handle in your own order ("Urutan kustom"), in playlists stored here.
+    val canMove = sort?.by == SortBy.CUSTOM && downloadSections == null && tracks.size > 1 && localPlaylist != null
     val dragOrder = rememberDragOrder(sorted)
     val ordered = if (canMove) dragOrder.items else sorted
     val inOrder = remember(ordered) { ordered.map { it.value } }
     val rowKeys = remember(tracks) { trackKeys(tracks) }
     val onDrop: (List<IndexedValue<Track>>) -> Unit = { now ->
         if (localPlaylist != null) c.store.movePlaylistTracks(localPlaylist.id, now.map { it.index }, now.map { it.value.id })
-        else if (editIds != null) {
-            val (moved, at) = PlaylistOrder.movedOne(sorted, now) ?: (null to 0)
-            if (moved != null) c.appScope.launch {
-                runCatching {
-                    c.youtubeMusic.moveInPlaylist(ref, editIds[moved.index],
-                        before = now.getOrNull(at + 1)?.let { editIds[it.index] }, after = now.getOrNull(at - 1)?.let { editIds[it.index] })
-                }.onFailure {
-                    Toast.makeText(context, tr("Urutan tidak tersimpan di YouTube Music", "The order wasn't saved on YouTube Music"), Toast.LENGTH_LONG).show()
-                    dragOrder.reset()
-                }
-            }
-        }
     }
     var sorting by remember { mutableStateOf(false) }
     val settle = rememberSortSettle(sort ?: TrackSort(SortBy.CUSTOM))
@@ -325,12 +309,11 @@ fun CollectionScreen(ref: CollectionRef, player: PlayerController, nav: NavHostC
                     TrackRow(t, ui.track?.id == t.id, dl[t.id], onClick = { player.play(inOrder, pos) },
                         actions = trackActions(
                             context, player, t, dl[t.id],
-                            // "Remove" matches where the song is: this playlist, Liked, Downloads, your YouTube Music likes.
+                            // "Remove" matches where the song is: this playlist, Liked, Downloads.
                             place = when {
                                 ref.kind == CollectionType.LIKED -> TrackPlace.Liked
                                 ref.kind == CollectionType.DOWNLOADS -> TrackPlace.Downloads
                                 localPlaylist != null -> TrackPlace.Playlist(localPlaylist.id, i)
-                                ref.id == dev.spooteer.data.ytmusic.YtMusicProvider.LIKED_MUSIC.id -> TrackPlace.YtmLiked(onRemoved = retry)
                                 else -> TrackPlace.Anywhere
                             },
                         ) { nav.openCollection(it) },

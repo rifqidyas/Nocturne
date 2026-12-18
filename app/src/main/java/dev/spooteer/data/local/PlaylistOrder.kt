@@ -32,17 +32,4 @@ object PlaylistOrder {
         val kept = yours.mapNotNull { t -> if (take(t.id)) latest[t.id] else null }
         return kept + fresh.filter { take(it.id) }
     }
-
-    /**
-     * The one song a drag moved: from [before] to [after], and its new place. Null when
-     * nothing moved or the lists don't differ by a single move.
-     */
-    fun <T> movedOne(before: List<T>, after: List<T>): Pair<T, Int>? {
-        if (before.size != after.size || before == after) return null
-        val i = before.indices.first { before[it] != after[it] }
-        for (item in listOf(after[i], before[i])) {
-            if (before - item == after - item) return item to after.indexOf(item)
-        }
-        return null
-    }
 }

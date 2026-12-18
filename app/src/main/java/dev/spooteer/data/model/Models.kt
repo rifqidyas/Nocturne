@@ -101,11 +101,6 @@ data class CollectionDetail(
     val description: String = "",
     val tracks: List<Track>,
     val related: List<CollectionRef> = emptyList(),
-    /**
-     * Your own YouTube Music playlist (signed in): YouTube's id of each row ("setVideoId",
-     * same size as [tracks]), needed to move songs. Null when the playlist can't be edited.
-     */
-    val editIds: List<String>? = null,
 )
 
 /** A Home row: collections (playlists/albums/artists), playable videos, or songs ("quick picks"). */

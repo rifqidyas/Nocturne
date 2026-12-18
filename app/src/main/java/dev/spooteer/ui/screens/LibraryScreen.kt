@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,7 +40,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -72,7 +70,6 @@ import androidx.navigation.NavHostController
 import dev.spooteer.container
 import dev.spooteer.data.model.CollectionRef
 import dev.spooteer.data.model.CollectionType
-import dev.spooteer.data.ytmusic.YtmAccountState
 import dev.spooteer.i18n.tr
 import dev.spooteer.ui.components.ChipRow
 import dev.spooteer.ui.components.CoverArt
@@ -96,16 +93,8 @@ fun LibraryScreen(nav: NavHostController) {
     val c = LocalContext.current.container
     val local by c.store.state.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableIntStateOf(0) }
-    val ytm by c.ytmAccount.state.collectAsStateWithLifecycle()
-    val ytmSignedIn = ytm is YtmAccountState.SignedIn
     var creating by remember { mutableStateOf(false) }
-    // Signed in to YouTube Music: your library there (playlists, albums, artists).
-    val accountBlock: suspend () -> List<CollectionRef> = {
-        if (c.ytmAccount.isSignedIn) c.youtubeMusic.library() else emptyList()
-    }
-    val (account, _, refreshAccount) = rememberRefreshableLoad("library-account", ytmSignedIn, fresh = accountBlock, block = accountBlock)
-    val accountItems = (account.value as? Load.Ok)?.data.orEmpty()
-    val all = (local.playlists.map { it.ref() } + accountItems + local.saved).distinctBy { it.id }
+    val all = (local.playlists.map { it.ref() } + local.saved).distinctBy { it.id }
     val f = LibFilter.entries[filter]
     val shown = when (f) {
         LibFilter.ALL -> all
@@ -121,10 +110,6 @@ fun LibraryScreen(nav: NavHostController) {
         if (f == LibFilter.ALL || f == LibFilter.PLAYLIST) {
             add(PinnedTile("liked", tr("Lagu yang Disukai", "Liked Songs"), tr("${local.liked.size} lagu", "${local.liked.size} songs"),
                 Icons.Default.Favorite, LikedGradient) { nav.openCollection(LikedRef) })
-            if (ytmSignedIn) add(PinnedTile("ytm-liked", tr("Disukai di YouTube Music", "Liked on YouTube Music"), tr("Dari akun kamu", "From your account"),
-                Icons.Default.SmartDisplay, listOf(Sp.tile(0xFFB3261E), Sp.tile(0xFFD25550))) {
-                nav.openCollection(dev.spooteer.data.ytmusic.YtMusicProvider.LIKED_MUSIC)
-            })
         }
         if (f == LibFilter.ALL) add(PinnedTile("history", tr("Riwayat pemutaran", "Listening history"), tr("$historyCount lagu • 2 hari", "$historyCount songs • 2 days"),
             Icons.Default.History, listOf(Sp.tile(0xFF4F86D9), Sp.tile(0xFF6FB3E8))) { nav.navigate("history") })
@@ -133,9 +118,9 @@ fun LibraryScreen(nav: NavHostController) {
     }
 
     Box(Modifier.fillMaxSize()) {
-    // Pull down to reload your YouTube Music library (local playlists are always up to date;
-    // the short pause makes the gesture feel acknowledged even without an account).
-    PullRefresh(onRefresh = { refreshAccount(); kotlinx.coroutines.delay(400) }) {
+    // Pull down to fetch what changed on your other devices (Nocturne account). The short pause
+    // makes the gesture feel acknowledged also without an account.
+    PullRefresh(onRefresh = { c.sync.syncNow(); kotlinx.coroutines.delay(400) }) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
         modifier = Modifier.fillMaxSize(),
@@ -172,8 +157,8 @@ fun LibraryScreen(nav: NavHostController) {
         if (shown.isEmpty() && f != LibFilter.DOWNLOADED) item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
             Text(
                 tr(
-                    "Belum ada playlist di sini. Buat playlist dengan tombol +, simpan album/playlist, atau login akun YouTube Music di Pengaturan.",
-                    "No playlists here yet. Create one with +, save albums/playlists, or sign in to YouTube Music in Settings.",
+                    "Belum ada playlist di sini. Buat playlist dengan tombol +, simpan album atau playlist, atau impor dari Spotify di Pengaturan.",
+                    "No playlists here yet. Create one with +, save albums or playlists, or import from Spotify in Settings.",
                 ),
                 color = Sp.TextDim, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(vertical = 12.dp),
@@ -255,7 +240,7 @@ fun PlaylistNameDialog(title: String, confirm: String, initial: String = "", onD
 
 private class PinnedTile(val key: String, val title: String, val subtitle: String, val icon: ImageVector, val colors: List<Color>, val onClick: () -> Unit)
 
-/** Pinned tile (Liked, YouTube Music likes, history, downloads): a plain card; its colour sits in the icon only. */
+/** Pinned tile (Liked, history, downloads): a plain card; its colour sits in the icon only. */
 @Composable
 private fun PinnedTileView(t: PinnedTile) {
     val shape = RoundedCornerShape(12.dp)

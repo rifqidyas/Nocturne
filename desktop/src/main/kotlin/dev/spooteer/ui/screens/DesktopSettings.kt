@@ -78,7 +78,6 @@ import dev.spooteer.i18n.AppLanguage
 import dev.spooteer.i18n.tr
 import dev.spooteer.ui.theme.CustomBackground
 import dev.spooteer.ui.theme.Sp
-import dev.spooteer.ui.theme.ThemeMode
 import dev.spooteer.ui.theme.title
 import kotlinx.coroutines.launch
 import java.awt.FileDialog
@@ -128,11 +127,6 @@ fun SettingsScreen(nav: NavHostController) {
                     colors = ButtonDefaults.buttonColors(containerColor = Sp.Accent, contentColor = Sp.OnAccent),
                 ) { Text(tr("Impor", "Import")) }
             }
-            Text(
-                tr("Login akun YouTube Music belum tersedia di versi Windows.", "YouTube Music sign-in isn't available on Windows yet."),
-                style = MaterialTheme.typography.bodySmall, color = Sp.TextMuted,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
-            )
 
             Section(tr("Bahasa", "Language"))
             val lang = runCatching { AppLanguage.valueOf(settings.language) }.getOrDefault(AppLanguage.SYSTEM)

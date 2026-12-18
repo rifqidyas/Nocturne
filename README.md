@@ -22,7 +22,6 @@
 - **Kenali musik** dari suara di sekitar lewat mikrofon.
 - **Koleksi**: Lagu yang Disukai, playlist buatan sendiri (tanpa login), riwayat pemutaran 2 hari, dan unduhan untuk diputar offline.
 - **Impor playlist Spotify lewat link**. Setiap lagu dicocokkan secara ketat (judul, artis, durasi) ke YouTube Music, dan sumber audionya bisa dipilih manual kalau keliru.
-- **Login akun YouTube Music** (opsional) untuk melihat playlist dan lagu yang disukai di akunmu.
 - **Bahasa Indonesia dan Inggris**, tema terang dan gelap, plus **mode ringan** untuk HP spek rendah.
 - Pemutaran di latar belakang dengan kontrol di notifikasi, layar kunci, dan headset.
 

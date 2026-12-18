@@ -294,12 +294,6 @@ object YtmParser {
     /** Radio / "Up next" queue. */
     fun panelTracks(root: JsonElement): List<Track> = root.findAll("playlistPanelVideoRenderer").mapNotNull(::panel)
 
-    /** Signed-in account from `account/account_menu`: name, photo, @handle. */
-    fun account(root: JsonElement): Triple<String?, String?, String?>? {
-        val h = root.findFirst("activeAccountHeaderRenderer") ?: return null
-        return Triple(h.at("accountName").text(), thumbnail(h.at("accountPhoto")), h.at("channelHandle").text())
-    }
-
     /** Token for the next page of a list (search results), or null on the last page. */
     fun continuation(root: JsonElement): String? =
         root.findFirst("nextContinuationData").at("continuation").str

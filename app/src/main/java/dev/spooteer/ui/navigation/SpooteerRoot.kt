@@ -333,12 +333,6 @@ fun SpooteerRoot(player: PlayerController) {
             composable("log") { dev.spooteer.ui.screens.LogScreen(nav) }
             composable("import") { ImportScreen(nav) }
             composable(
-                "ytm-login?email={email}",
-                arguments = listOf(navArgument("email") { type = NavType.StringType; defaultValue = "" }),
-            ) { entry ->
-                dev.spooteer.ui.screens.YtmLoginScreen(nav, entry.arguments?.getString("email")?.takeIf { it.isNotBlank() })
-            }
-            composable(
                 "collection/{ref}",
                 arguments = listOf(navArgument("ref") { type = NavType.StringType }),
             ) { entry -> CollectionScreen(decodeRef(entry.arguments!!.getString("ref")!!), player, nav) }

@@ -71,15 +71,6 @@ class ReorderTest {
         assertEquals("aba", ids(PlaylistOrder.keep(listOf(t("a"), t("b")), listOf(t("a"), t("a"), t("b")))))
     }
 
-    @Test fun theOneMovedSongAndItsNewPlace() {
-        val before = listOf("a", "b", "c", "d", "e")
-        assertEquals("d" to 1, PlaylistOrder.movedOne(before, listOf("a", "d", "b", "c", "e")))
-        assertEquals("b" to 3, PlaylistOrder.movedOne(before, listOf("a", "c", "d", "b", "e")))
-        assertEquals("a" to 4, PlaylistOrder.movedOne(before, listOf("b", "c", "d", "e", "a")))
-        assertNull(PlaylistOrder.movedOne(before, before))
-        assertNull(PlaylistOrder.movedOne(before, listOf("b", "a", "c", "e", "d")))
-    }
-
     private fun row(key: String) = object : LazyListItemInfo {
         override val index = 0
         override val key: Any = key

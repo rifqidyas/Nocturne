@@ -149,8 +149,6 @@ fun PullRefresh(onRefresh: suspend () -> Unit, content: @Composable () -> Unit) 
 fun toggleLike(context: Context, track: Track) {
     val c = context.container
     val liked = c.store.toggleLiked(track)
-    // Signed in to YouTube Music: the like goes to the account too (like the 👍 on YouTube Music).
-    if (c.ytmAccount.isSignedIn) c.videoIdOf(track)?.let { id -> c.appScope.launch { c.youtubeMusic.setLiked(id, liked) } }
     Toast.makeText(
         context,
         if (liked) tr("Ditambahkan ke Lagu yang Disukai", "Added to Liked Songs") else tr("Dihapus dari Lagu yang Disukai", "Removed from Liked Songs"),
@@ -185,8 +183,6 @@ sealed interface TrackPlace {
     data object Downloads : TrackPlace
     /** A playlist stored on the phone (yours or imported); [index] = position in it. */
     data class Playlist(val playlistId: String, val index: Int) : TrackPlace
-    /** "Disukai di YouTube Music": unlikes on your account, then [onRemoved] reloads the list. */
-    data class YtmLiked(val onRemoved: () -> Unit) : TrackPlace
     data class History(val entry: dev.spooteer.data.local.HistoryEntry) : TrackPlace
 }
 
@@ -212,14 +208,6 @@ fun trackActions(
             is TrackPlace.Playlist -> add(TrackMenuAction(tr("Hapus dari playlist ini", "Remove from this playlist")) {
                 c.store.removeFromPlaylist(place.playlistId, place.index, track.id)
                 Toast.makeText(context, tr("Dihapus dari playlist", "Removed from playlist"), Toast.LENGTH_SHORT).show()
-            })
-            is TrackPlace.YtmLiked -> add(TrackMenuAction(tr("Hapus dari Disukai di YouTube Music", "Remove from Liked on YouTube Music")) {
-                val id = c.videoIdOf(track) ?: return@TrackMenuAction
-                c.appScope.launch {
-                    runCatching { c.youtubeMusic.setLiked(id, false) }
-                        .onSuccess { c.youtubeMusic.invalidatePersonalCache(); place.onRemoved() }
-                        .onFailure { Toast.makeText(context, tr("Gagal menghapus, coba lagi", "Couldn't remove it, try again"), Toast.LENGTH_SHORT).show() }
-                }
             })
             is TrackPlace.History -> add(TrackMenuAction(tr("Hapus dari riwayat", "Remove from history")) { c.store.removeHistory(place.entry) })
         }

@@ -81,18 +81,23 @@ class AppContainer(private val context: Context) {
         YouTubeMusicMetadataProvider()
     }
 
-    /** Echo-style YouTube Music account (cookie login, encrypted, optional). */
-    val ytmAccount by lazy { dev.spooteer.data.ytmusic.YtmAccount(http, secure, plain) }
-
     /** Catalog via YouTube Music's InnerTube API (the way Echo Music does it). */
     val youtubeMusic: dev.spooteer.data.ytmusic.YtMusicProvider by lazy {
         val locale = Locale.getDefault()
         dev.spooteer.data.ytmusic.YtMusicProvider(
-            dev.spooteer.data.ytmusic.InnerTube(http, dev.spooteer.i18n.Lang.youtubeCode, locale.country.ifBlank { "ID" }, ytmAccount),
+            dev.spooteer.data.ytmusic.InnerTube(http, dev.spooteer.i18n.Lang.youtubeCode, locale.country.ifBlank { "ID" }),
             legacyYouTubeMusic,
-            ytmAccount,
             diskCacheDir = File(context.cacheDir, "home").apply { mkdirs() },
         )
+    }
+
+    /** Removes a YouTube Music sign-in left by an older version (see [dev.spooteer.data.ytmusic.OldYouTubeSession]). */
+    fun endOldYouTubeSession() {
+        if (dev.spooteer.data.ytmusic.OldYouTubeSession(http, secure, plain, File(context.cacheDir, "home")).end()) {
+            // What its login page left behind; nothing else in Nocturne shows web pages.
+            File(context.dataDir, "app_webview").deleteRecursively()
+            dev.spooteer.data.log.AppLog.info(dev.spooteer.data.log.LogArea.APP, dev.spooteer.i18n.tr("Login YouTube Music lama dihapus dari HP ini", "The old YouTube Music sign-in was removed from this phone"))
+        }
     }
 
     /** Home's "Untukmu" from your own listening (artists and songs you play most). */

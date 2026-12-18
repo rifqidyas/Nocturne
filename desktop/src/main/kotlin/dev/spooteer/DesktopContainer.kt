@@ -91,14 +91,11 @@ class AppContainer(private val context: Context) {
         YouTubeMusicMetadataProvider()
     }
 
-    val ytmAccount by lazy { dev.spooteer.data.ytmusic.YtmAccount(http, secure, plain) }
-
     val youtubeMusic: dev.spooteer.data.ytmusic.YtMusicProvider by lazy {
         val locale = Locale.getDefault()
         dev.spooteer.data.ytmusic.YtMusicProvider(
-            dev.spooteer.data.ytmusic.InnerTube(http, dev.spooteer.i18n.Lang.youtubeCode, locale.country.ifBlank { "ID" }, ytmAccount),
+            dev.spooteer.data.ytmusic.InnerTube(http, dev.spooteer.i18n.Lang.youtubeCode, locale.country.ifBlank { "ID" }),
             legacyYouTubeMusic,
-            ytmAccount,
             diskCacheDir = File(context.cacheDir, "home").apply { mkdirs() },
         )
     }

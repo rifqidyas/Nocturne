@@ -6,28 +6,20 @@ import dev.spooteer.ui.components.appearanceSummary
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.foundation.clickable
-import android.net.Uri
 import android.text.format.Formatter
 import android.widget.Toast
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import dev.spooteer.R
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -71,11 +63,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import dev.spooteer.BuildConfig
 import dev.spooteer.container
-import dev.spooteer.data.ytmusic.YtmAccountState
 import dev.spooteer.i18n.AppLanguage
 import dev.spooteer.i18n.tr
 import dev.spooteer.ui.theme.Sp
-import dev.spooteer.ui.theme.ThemeMode
 import dev.spooteer.ui.theme.title
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.filled.Image
@@ -87,11 +77,7 @@ fun SettingsScreen(nav: NavHostController) {
     val local by c.store.state.collectAsStateWithLifecycle()
     val settings = local.settings
     var confirmDelete by remember { mutableStateOf(false) }
-    var ytmWarning by remember { mutableStateOf(false) }
-    val ytm by c.ytmAccount.state.collectAsStateWithLifecycle()
     var usedBytes by remember { mutableStateOf(c.downloads.usedBytes()) }
-    // Google accounts already on the phone: pick one, Google's page opens with it filled in.
-    val picker = rememberGoogleAccountPicker { email -> nav.navigate("ytm-login?email=${Uri.encode(email.orEmpty())}") }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(bottom = BottomChromePadding)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -102,40 +88,27 @@ fun SettingsScreen(nav: NavHostController) {
         Section(tr("Akun & impor", "Account & import"))
         // Nocturne account: playlists and liked songs synced with Windows.
         NocturneAccountCard(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp))
-        // Two cards side by side: YouTube Music sign-in, and Spotify import by link.
+        // Spotify playlists by link.
+        val imported = local.playlists.count { it.source == "Spotify" }
         Row(
-            Modifier.fillMaxWidth().height(IntrinsicSize.Max).padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(20.dp)).background(Sp.Card).padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            val signedIn = ytm as? YtmAccountState.SignedIn
-            ServiceCard(
-                title = "YouTube Music",
-                subtitle = signedIn?.let { it.name ?: tr("Sudah masuk", "Signed in") } ?: tr("Belum masuk", "Not signed in"),
-                photo = signedIn?.photoUrl,
-                icon = Icons.Default.SmartDisplay,
-                colors = listOf(Sp.tile(0xFFB3261E), Sp.tile(0xFFD25550)),
-                action = if (signedIn != null) tr("Keluar", "Sign out") else "Login",
-                primary = signedIn == null,
-                modifier = Modifier.weight(1f),
-            ) {
-                if (signedIn == null) ytmWarning = true
-                else c.appScope.launch {
-                    c.ytmAccount.signOut()
-                    c.youtubeMusic.invalidatePersonalCache()
-                    Toast.makeText(context, tr("Keluar dari YouTube Music", "Signed out of YouTube Music"), Toast.LENGTH_SHORT).show()
-                }
+            Box(Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Sp.tile(0xFF16808C), Sp.tile(0xFF3A9FD8)))), contentAlignment = Alignment.Center) {
+                Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, tint = Color.White)
             }
-            val imported = local.playlists.count { it.source == "Spotify" }
-            ServiceCard(
-                title = "Spotify",
-                subtitle = if (imported > 0) tr("$imported playlist diimpor", "$imported playlists imported") else tr("Impor lewat link", "Import by link"),
-                photo = null,
-                icon = Icons.AutoMirrored.Filled.PlaylistAdd,
-                colors = listOf(Sp.tile(0xFF16808C), Sp.tile(0xFF3A9FD8)),
-                action = tr("Impor", "Import"),
-                primary = true,
-                modifier = Modifier.weight(1f),
-            ) { nav.navigate("import") }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Spotify", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (imported > 0) tr("$imported playlist diimpor", "$imported playlists imported") else tr("Impor playlist lewat link", "Import playlists by link"),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Button(
+                onClick = { nav.navigate("import") }, shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = Sp.Accent, contentColor = Sp.OnAccent),
+            ) { Text(tr("Impor", "Import")) }
         }
 
         Section(tr("Bahasa", "Language"))
@@ -242,33 +215,6 @@ fun SettingsScreen(nav: NavHostController) {
         Spacer(Modifier.height(24.dp))
     }
 
-    // Risks first, then the account picker and Google's own login page.
-    if (ytmWarning) AlertDialog(
-        onDismissRequest = { ytmWarning = false },
-        title = { Text(tr("Sebelum masuk", "Before you sign in")) },
-        text = {
-            Text(
-                tr(
-                    "• Login di halaman resmi Google; Nocturne tidak melihat password-mu.\n" +
-                        "• Sesi akun disimpan terenkripsi di HP ini.\n" +
-                        "• Cara tidak resmi: Google bisa meminta login ulang.",
-                    "• You sign in on Google's own page; Nocturne never sees your password.\n" +
-                        "• The session is stored encrypted on this phone.\n" +
-                        "• Unofficial: Google may ask you to sign in again.",
-                ),
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                ytmWarning = false
-                // No Google account on the phone (or picker unavailable): open the page without one.
-                runCatching { picker.launch(googleAccountPickerIntent()) }.onFailure { nav.navigate("ytm-login?email=") }
-            }) { Text(tr("Saya mengerti, lanjut", "I understand, continue")) }
-        },
-        dismissButton = { TextButton(onClick = { ytmWarning = false }) { Text(tr("Batal", "Cancel")) } },
-        containerColor = Sp.CardHigh,
-    )
-
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text(tr("Hapus semua unduhan?", "Delete all downloads?")) },
@@ -281,33 +227,6 @@ fun SettingsScreen(nav: NavHostController) {
         dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(tr("Batal", "Cancel")) } },
         containerColor = Sp.CardHigh,
     )
-}
-
-/** A service tile: round logo (or your account photo), name, status, and one pill button. */
-@Composable
-private fun ServiceCard(
-    title: String, subtitle: String, photo: String?, icon: ImageVector, colors: List<Color>,
-    action: String, primary: Boolean, modifier: Modifier, onAction: () -> Unit,
-) {
-    Column(
-        modifier.fillMaxHeight().clip(RoundedCornerShape(20.dp)).background(Sp.Card).padding(14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(Modifier.size(52.dp).clip(CircleShape).background(Brush.linearGradient(colors)), contentAlignment = Alignment.Center) {
-            if (photo != null) coil3.compose.AsyncImage(photo, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            else Icon(icon, null, tint = Color.White, modifier = Modifier.size(26.dp))
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(title, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center, maxLines = 2,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-        Spacer(Modifier.weight(1f).height(12.dp))
-        if (primary) Button(
-            onClick = onAction, shape = CircleShape, modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = Sp.Accent, contentColor = Sp.OnAccent),
-        ) { Text(action) }
-        else OutlinedButton(onClick = onAction, shape = CircleShape, modifier = Modifier.fillMaxWidth()) { Text(action) }
-    }
 }
 
 @Composable

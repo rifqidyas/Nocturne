@@ -64,8 +64,11 @@ class NocturneAccount(
     private val lock = Mutex()
 
     // Read when first needed: the refresh token is decrypted then (not while the app starts).
-    private val _state by lazy { MutableStateFlow(initialState()) }
+    private val lazyState = lazy { MutableStateFlow(initialState()) }
+    private val _state by lazyState
     val state: StateFlow<AccountState> get() = _state
+    /** [state] without waiting for it: null until it has been read once. */
+    val stateIfRead: AccountState? get() = if (lazyState.isInitialized()) _state.value else null
 
     @Volatile private var idToken: String? = null
     @Volatile private var idTokenExpires = 0L

@@ -34,8 +34,6 @@ enum class SearchFilter(val chip: String) {
 class YtMusicProvider(
     private val api: InnerTube,
     private val legacy: YouTubeMusicMetadataProvider,
-    /** Echo-style cookie login; null/signed-out = anonymous. */
-    private val account: YtmAccount? = null,
     /** Where the last Home is kept for an instant start (null = memory only, e.g. tests). */
     private val diskCacheDir: java.io.File? = null,
 ) : MetadataProvider, SongSource {
@@ -45,7 +43,6 @@ class YtMusicProvider(
     private val homeCache = ConcurrentHashMap<String, Pair<Long, HomeFeed>>()
     private val searchChipCache = ConcurrentHashMap<String, Map<String, String>>()
     @Volatile private var anyChips: Map<String, String>? = null
-    private val signedIn get() = account?.isSignedIn == true
 
     /** Nocturne's language changed: Home shelves and moods are fetched again in that language. */
     fun setLanguage(code: String) {
@@ -53,70 +50,6 @@ class YtMusicProvider(
         api.language = code
         homeCache.clear()
     }
-
-    // ---- Signed-in account (personal data) --------------------------------------------
-
-    /** Name / photo / @handle of the signed-in account. */
-    suspend fun refreshAccount() {
-        if (!signedIn) return
-        runCatching { YtmParser.account(api.post("account/account_menu", emptyMap(), authenticated = true)) }
-            .getOrNull()?.let { (name, photo, handle) -> account?.setProfile(name, photo, handle) }
-    }
-
-    /** Your library: playlists, saved albums and followed artists (3 requests in parallel). */
-    suspend fun library(): List<CollectionRef> {
-        if (!signedIn) return emptyList()
-        return coroutineScope {
-            listOf("FEmusic_liked_playlists", "FEmusic_liked_albums", "FEmusic_library_corpus_artists").map { id ->
-                async {
-                    runCatching {
-                        YtmParser.shelves(api.post("browse", mapOf("browseId" to InnerTube.str(id)), authenticated = true))
-                            .flatMap { s -> s.items.filterIsInstance<YtmItem.Page>().map { it.ref } }
-                    }.getOrDefault(emptyList())
-                }
-            }.flatMap { it.await() }.distinctBy { it.id }
-                // "Liked music" has its own pinned row in Koleksi.
-                .filterNot { it.id == LIKED_MUSIC.id }
-        }
-    }
-
-    /** Like / unlike a YouTube song on the account (YouTube Music's thumbs up). */
-    suspend fun setLiked(videoId: String, liked: Boolean) {
-        if (!signedIn) return
-        runCatching {
-            api.post(if (liked) "like/like" else "like/removelike",
-                mapOf("target" to kotlinx.serialization.json.JsonObject(mapOf("videoId" to InnerTube.str(videoId)))),
-                authenticated = true)
-        }
-    }
-
-    /**
-     * Moves a song in your own YouTube Music playlist ([ref]): the row [moved] goes right before
-     * [before], or, with [before] null, right after [after] (the end of the songs shown; a long
-     * playlist may have more after them). Row ids come from [CollectionDetail.editIds].
-     */
-    suspend fun moveInPlaylist(ref: CollectionRef, moved: String, before: String?, after: String?) {
-        val playlistId = ref.id.removePrefix(YtmParser.PREFIX).removePrefix("VL")
-        fun moveBefore(a: String, b: String) = kotlinx.serialization.json.JsonObject(mapOf(
-            "action" to InnerTube.str("ACTION_MOVE_VIDEO_BEFORE"),
-            "setVideoId" to InnerTube.str(a),
-            "movedSetVideoIdSuccessor" to InnerTube.str(b),
-        ))
-        val actions = when {
-            before != null -> listOf(moveBefore(moved, before))
-            // "After the last one": before it, then that one before the moved song.
-            after != null -> listOf(moveBefore(moved, after), moveBefore(after, moved))
-            else -> return
-        }
-        val r = api.post("browse/edit_playlist", mapOf(
-            "playlistId" to InnerTube.str(playlistId),
-            "actions" to kotlinx.serialization.json.JsonArray(actions),
-        ), authenticated = true)
-        if (r.at("status").str != "STATUS_SUCCEEDED") throw java.io.IOException(
-            dev.spooteer.i18n.tr("YouTube Music tidak menyimpan urutan baru", "YouTube Music didn't save the new order"))
-    }
-
-    fun invalidatePersonalCache() = homeCache.keys.removeAll { it.endsWith("|auth") }
 
     // ---- Home ------------------------------------------------------------------
 
@@ -126,30 +59,28 @@ class YtMusicProvider(
      * cached 30 min. [moodParams] = a mood chip's filter.
      */
     suspend fun homeFeed(moodParams: String? = null, fresh: Boolean = false): HomeFeed {
-        // Signed in: YouTube Music's personal Home (your recommendations); otherwise the public one.
-        val personal = signedIn
-        val key = (moodParams ?: "home") + if (personal) "|auth" else ""
+        val key = moodParams ?: "home"
         // Pull to refresh: skip both caches and fetch now.
-        if (fresh) return fetchHome(moodParams, personal, key)
+        if (fresh) return fetchHome(moodParams, key)
         homeCache[key]?.let { (at, feed) -> if (System.currentTimeMillis() - at < 30 * 60_000) return feed }
         // Stale-while-revalidate from disk: Home appears instantly on app start (also on a
         // slow connection); a fresh copy is fetched in the background for next time.
         if (moodParams == null) readDisk(key)?.let { (savedAt, feed) ->
             homeCache[key] = savedAt to feed
-            if (System.currentTimeMillis() - savedAt > 30 * 60_000) background.launch { runCatching { fetchHome(null, personal, key) } }
+            if (System.currentTimeMillis() - savedAt > 30 * 60_000) background.launch { runCatching { fetchHome(null, key) } }
             return feed
         }
-        return fetchHome(moodParams, personal, key)
+        return fetchHome(moodParams, key)
     }
 
-    private suspend fun fetchHome(moodParams: String?, personal: Boolean, key: String): HomeFeed {
+    private suspend fun fetchHome(moodParams: String?, key: String): HomeFeed {
         val feed = runCatching {
             coroutineScope {
                 val home = async {
                     api.post("browse", buildMap {
                         put("browseId", InnerTube.str("FEmusic_home"))
                         moodParams?.let { put("params", InnerTube.str(it)) }
-                    }, authenticated = personal)
+                    })
                 }
                 val explore = if (moodParams == null) async { runCatching { api.post("browse", mapOf("browseId" to InnerTube.str("FEmusic_explore"))) }.getOrNull() } else null
                 val h = home.await()
@@ -167,7 +98,7 @@ class YtMusicProvider(
         return feed
     }
 
-    // ---- Home on disk (last copy, per language and account) ----------------------------
+    // ---- Home on disk (last copy, per language) ----------------------------
 
     private val background = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
     private val diskJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
@@ -275,8 +206,7 @@ class YtMusicProvider(
     override suspend fun collection(ref: CollectionRef): CollectionDetail {
         if (!ref.id.startsWith(YtmParser.PREFIX)) return legacy.collection(ref) // old saved NewPipe refs
         val browseId = ref.id.removePrefix(YtmParser.PREFIX)
-        // Signed in: also opens your private playlists and "Liked music".
-        val root = api.post("browse", mapOf("browseId" to InnerTube.str(browseId)), authenticated = signedIn)
+        val root = api.post("browse", mapOf("browseId" to InnerTube.str(browseId)))
         val header = YtmParser.header(root)
         val art = header?.artworkUrl ?: ref.artworkUrl
         val fixedRef = ref.copy(
@@ -297,14 +227,8 @@ class YtMusicProvider(
                 CollectionDetail(fixedRef, header?.description?.take(160).orEmpty(), top, related)
             }
             else -> {
-                val rows = root.findAll("musicResponsiveListItemRenderer").mapNotNull { r ->
-                    (YtmParser.responsive(r) as? YtmItem.Song)?.track?.let { it to r.at("playlistItemData", "playlistSetVideoId").str }
-                }
-                // Your own playlist (signed in): its songs can be moved; YouTube names each row.
-                val editable = signedIn && browseId != "VLLM" &&
-                    root.findFirst("musicEditablePlaylistDetailHeaderRenderer") != null && rows.all { it.second != null }
-                CollectionDetail(fixedRef, header?.subtitle.orEmpty(), rows.map { it.first },
-                    editIds = if (editable) rows.map { it.second!! } else null)
+                val tracks = root.findAll("musicResponsiveListItemRenderer").mapNotNull { (YtmParser.responsive(it) as? YtmItem.Song)?.track }
+                CollectionDetail(fixedRef, header?.subtitle.orEmpty(), tracks)
             }
         }
     }
@@ -360,12 +284,6 @@ class YtMusicProvider(
         val root = api.post("next", mapOf("videoId" to InnerTube.str(videoId), "isAudioOnly" to InnerTube.bool(true)))
         YtmParser.panelTracks(root).firstOrNull { it.id == Track.YT + videoId }
     }.getOrNull()
-
-    companion object {
-        /** YouTube Music's "Liked music" playlist of the signed-in account. */
-        val LIKED_MUSIC: CollectionRef get() = CollectionRef(YtmParser.PREFIX + "VLLM", CollectionType.PLAYLIST.name,
-            dev.spooteer.i18n.tr("Disukai di YouTube Music", "Liked on YouTube Music"), dev.spooteer.i18n.tr("Dari akun kamu", "From your account"))
-    }
 
     private fun artistRef(id: String, name: String) = CollectionRef(YtmParser.PREFIX + id, CollectionType.ARTIST.name, name, dev.spooteer.i18n.tr("Artis", "Artist"))
     private fun albumRef(id: String, title: String) = CollectionRef(YtmParser.PREFIX + id, CollectionType.ALBUM.name, title, "Album")

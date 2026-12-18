@@ -21,10 +21,8 @@ import java.io.IOException
  * Minimal YouTube Music "InnerTube" client: the same JSON API the
  * music.youtube.com website calls (and that Echo Music / Metrolist use).
  *
- * Anonymous by default, as the web client "WEB_REMIX". When the user signed in
- * (Echo-style cookie login), only requests marked `authenticated = true`
- * carry the account. The client version and visitor id are read from the
- * music.youtube.com page once per 12 h, exactly as a browser gets them.
+ * Always anonymous, as the web client "WEB_REMIX". The client version and visitor id are
+ * read from the music.youtube.com page once per 12 h, exactly as a browser gets them.
  * No anti-bot workarounds.
  */
 class InnerTube(
@@ -32,7 +30,6 @@ class InnerTube(
     /** UI language for YouTube Music texts (Home shelves, moods); follows Nocturne's language setting. */
     @Volatile var language: String,
     private val country: String,
-    private val account: YtmAccount? = null,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val configLock = Mutex()
@@ -68,13 +65,10 @@ class InnerTube(
         endpoint: String,
         body: Map<String, JsonElement>,
         hl: String = language,
-        /** Attach the signed-in account (personal Home, library, likes). Ignored when signed out. */
-        authenticated: Boolean = false,
         /** Extra URL parameters, e.g. "&ctoken=…&continuation=…&type=next" for the next page. */
         urlParams: String = "",
     ): JsonObject = withContext(Dispatchers.IO) {
         ensureConfig()
-        val auth = if (authenticated) account?.authHeaders(BASE) else null
         val context = buildJsonObject {
             put("client", buildJsonObject {
                 put("clientName", CLIENT_NAME)
@@ -97,14 +91,10 @@ class InnerTube(
                 .header("X-YouTube-Client-Version", clientVersion)
                 .header("Origin", BASE)
                 .header("Referer", "$BASE/")
-                .header("Cookie", auth?.get("Cookie")?.let { "$CONSENT_COOKIE; $it" } ?: CONSENT_COOKIE)
-                .apply {
-                    visitorData?.let { header("X-Goog-Visitor-Id", it) }
-                    auth?.forEach { (k, v) -> if (k != "Cookie") header(k, v) }
-                }
+                .header("Cookie", CONSENT_COOKIE)
+                .apply { visitorData?.let { header("X-Goog-Visitor-Id", it) } }
                 .build()
             val (code, text) = http.newCall(req).execute().use { resp ->
-                if (auth != null) account?.onSetCookies(resp.headers("Set-Cookie"))
                 resp.code to resp.body?.string().orEmpty()
             }
             when {

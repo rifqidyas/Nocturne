@@ -1,7 +1,6 @@
 package dev.spooteer
 
 import dev.spooteer.data.spotify.SpotifyLinkImporter
-import dev.spooteer.data.ytmusic.YtmAccount
 import dev.spooteer.data.ytmusic.YtmItem
 import dev.spooteer.data.ytmusic.YtmParser
 import kotlinx.serialization.json.Json
@@ -13,28 +12,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 
-class YtmAccountTest {
-    @Test fun sapisidHashMatchesReferenceImplementation() {
-        // Reference value computed independently with Python's hashlib.sha1.
-        assertEquals(
-            "SAPISIDHASH 1700000000_e8c1cc95b6762563d178b77489e522334fc8e41d",
-            YtmAccount.sapisidHash(1_700_000_000, "TESTSAPISID/abc", "https://music.youtube.com"),
-        )
-    }
-
-    @Test fun onlySessionCookiesAreKept() {
-        val parsed = YtmAccount.parseCookies("SAPISID=a/b; _ga=ads; SID=s; LOGIN_INFO=x=y; NID=tracking")
-        val kept = parsed.filterKeys { it in YtmAccount.ALLOWED }
-        assertEquals(setOf("SAPISID", "SID", "LOGIN_INFO"), kept.keys)
-        assertEquals("x=y", kept["LOGIN_INFO"]) // values may contain '='
-    }
-
-    @Test fun sapisidFallsBackToSecureVariant() {
-        assertEquals("z", YtmAccount.sapisid(mapOf("__Secure-3PAPISID" to "z")))
-        assertNull(YtmAccount.sapisid(mapOf("SID" to "s")))
-    }
-}
-
 class YtmLibraryParsingTest {
     @Test fun gridOfLibraryPlaylists() {
         val root = Json.parseToJsonElement("""
@@ -44,18 +21,6 @@ class YtmLibraryParsingTest {
         """)
         val pages = YtmParser.shelves(root).flatMap { it.items }.filterIsInstance<YtmItem.Page>()
         assertEquals("ytm:VLPLmine", pages.single().ref.id)
-    }
-
-    @Test fun accountMenu() {
-        val root = Json.parseToJsonElement("""
-          {"actions":[{"openPopupAction":{"popup":{"multiPageMenuRenderer":{"header":{"activeAccountHeaderRenderer":{
-            "accountName":{"runs":[{"text":"Nama Saya"}]},"channelHandle":{"runs":[{"text":"@saya"}]},
-            "accountPhoto":{"thumbnails":[{"url":"https://yt3.ggpht.com/p=s88-c-k","width":88}]}}}}}}}]}
-        """)
-        val (name, photo, handle) = YtmParser.account(root)!!
-        assertEquals("Nama Saya", name)
-        assertEquals("@saya", handle)
-        assertTrue(photo!!.endsWith("=s544"))
     }
 }
 
