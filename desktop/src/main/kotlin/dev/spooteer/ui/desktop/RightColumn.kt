@@ -98,7 +98,7 @@ fun RightColumn(
         // 1
         androidx.compose.animation.Crossfade(track, animationSpec = androidx.compose.animation.core.tween(260), label = "slot1") { t ->
             if (t != null) LyricsCard(t, player, onLyrics, topSlot)
-            else ContinueCard(local.recent.filterNot { it.video }, player, topSlot)
+            else ContinueCard(dev.spooteer.data.local.Taste.recentSongs(local), player, topSlot)
         }
 
         // 2
@@ -341,9 +341,7 @@ private fun WeekCard(history: List<dev.spooteer.data.local.HistoryEntry>) {
 private fun Recommended(ui: PlayerUi, player: PlayerController) {
     val c = LocalContext.current.container
     val local by c.store.state.collectAsStateWithLifecycle()
-    val (forYou, _, _) = rememberRefreshableLoad(
-        "for-you", Lang.youtubeCode, fresh = { c.recommender.forYou(Lang.youtubeCode, fresh = true) },
-    ) { c.recommender.forYou(Lang.youtubeCode) }
+    val (forYou, _) = dev.spooteer.ui.screens.rememberForYou()
     val picks = (forYou.value as? Load.Ok)?.data?.sections.orEmpty().firstOrNull { it.tracks.isNotEmpty() }?.tracks.orEmpty()
         .ifEmpty { local.playHistory.map { it.track }.distinctBy { it.id } }
         .filterNot { it.video || it.id == ui.track?.id }

@@ -96,7 +96,12 @@ class AppContainer(private val context: Context) {
 
     /** Home's "Untukmu" from your own listening (artists and songs you play most). */
     val recommender by lazy {
-        dev.spooteer.data.ytmusic.Recommender(youtubeMusic, { store.state.value }, ::videoIdOf, File(context.cacheDir, "home/for_you.json"))
+        dev.spooteer.data.ytmusic.Recommender(
+            youtubeMusic, { store.state.value },
+            // A Spotify song this device never played (it came with your account) is looked up once.
+            videoId = { t -> videoIdOf(t) ?: runCatching { trackMatcher.match(t) }.getOrNull() },
+            File(context.cacheDir, "home/for_you.json"),
+        )
     }
 
     /** Older / low-memory phone: lite mode is on by default there (the user can still switch it). */

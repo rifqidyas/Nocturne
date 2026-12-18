@@ -103,7 +103,12 @@ class AppContainer(private val context: Context) {
     }
 
     val recommender by lazy {
-        dev.spooteer.data.ytmusic.Recommender(youtubeMusic, { store.state.value }, ::videoIdOf, File(context.cacheDir, "home/for_you.json"))
+        dev.spooteer.data.ytmusic.Recommender(
+            youtubeMusic, { store.state.value },
+            // A Spotify song this device never played (it came with your account) is looked up once.
+            videoId = { t -> videoIdOf(t) ?: runCatching { trackMatcher.match(t) }.getOrNull() },
+            File(context.cacheDir, "home/for_you.json"),
+        )
     }
 
     /** A PC with little memory or few cores: lite mode on by default there. */

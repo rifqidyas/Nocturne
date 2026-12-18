@@ -117,9 +117,7 @@ fun HomeScreen(player: PlayerController, nav: NavHostController) {
         "home", Lang.youtubeCode, signedIn != null, fresh = { c.youtubeMusic.homeFeed(fresh = true) },
     ) { c.youtubeMusic.homeFeed() }
     // "Untukmu" from what you listen to (null until you've played/liked a few songs: YouTube Music's Home then).
-    val (forYou, _, refreshForYou) = rememberRefreshableLoad(
-        "for-you", Lang.youtubeCode, fresh = { c.recommender.forYou(Lang.youtubeCode, fresh = true) },
-    ) { c.recommender.forYou(Lang.youtubeCode) }
+    val (forYou, refreshForYou) = rememberForYou()
     // Signed in to YouTube Music: your playlists there also appear under "Koleksimu".
     val accountBlock: suspend () -> List<CollectionRef> = {
         if (c.ytmAccount.isSignedIn) c.youtubeMusic.library().filter { it.kind == CollectionType.PLAYLIST } else emptyList()
@@ -195,7 +193,7 @@ fun HomeScreen(player: PlayerController, nav: NavHostController) {
             CollectionPlayRow(ref, onOpen = { nav.openCollection(ref) }, onPlay = { playRef(ref) })
         }
 
-        val songsRecent = local.recent.filterNot { it.video }.take(10)
+        val songsRecent = dev.spooteer.data.local.Taste.recentSongs(local).take(10)
         if (songsRecent.isNotEmpty()) item(key = "recent") {
             val refs = songsRecent.map { CollectionRef("recent:${it.id}", CollectionType.PLAYLIST.name, it.title, it.artistLine, it.artworkUrl) }
             Carousel(tr("Baru saja diputar", "Recently played"), refs) { ref ->

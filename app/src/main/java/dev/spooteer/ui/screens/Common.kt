@@ -1,5 +1,6 @@
 package dev.spooteer.ui.screens
 
+import androidx.compose.ui.platform.LocalContext
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.runtime.Composable
@@ -18,6 +19,8 @@ import dev.spooteer.download.DlState
 import dev.spooteer.i18n.tr
 import dev.spooteer.playback.PlayerController
 import dev.spooteer.ui.components.TrackMenuAction
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
@@ -91,6 +94,28 @@ fun <T> rememberRefreshableLoad(
         { store.load(entry, { latest.value() }, showLoading = true) },
         { store.refresh(entry) { latestFresh.value() } },
     )
+}
+
+/**
+ * "Untukmu" (null until you've played or liked a few songs), and a suspend refresh. It is made
+ * again by itself, with the old one in view, when your taste is no longer what it was made for:
+ * after signing in, when plays from another device arrive, or after some hours.
+ */
+@OptIn(kotlinx.coroutines.FlowPreview::class)
+@Suppress("UNCHECKED_CAST")
+@Composable
+fun rememberForYou(): Pair<State<Load<dev.spooteer.data.model.HomeFeed?>>, suspend () -> Unit> {
+    val c = LocalContext.current.container
+    val store: ScreenDataStore = viewModel { ScreenDataStore() }
+    val lang = dev.spooteer.i18n.Lang.youtubeCode
+    val entry = remember(store, lang) { store.entry("for-you|$lang") { c.recommender.forYou(lang) } }
+    androidx.compose.runtime.LaunchedEffect(entry) {
+        c.store.state
+            .distinctUntilChanged { a, b -> a.plays === b.plays && a.liked === b.liked && a.playlists === b.playlists && a.playHistory === b.playHistory }
+            .debounce(4_000)
+            .collect { if (entry.state.value !is Load.Loading && c.recommender.outdated(lang)) store.refresh(entry) { c.recommender.forYou(lang) } }
+    }
+    return (entry.state as State<Load<dev.spooteer.data.model.HomeFeed?>>) to { store.refresh(entry) { c.recommender.forYou(lang, fresh = true) } }
 }
 
 /**

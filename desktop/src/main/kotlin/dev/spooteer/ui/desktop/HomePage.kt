@@ -1,5 +1,9 @@
 package dev.spooteer.ui.desktop
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -84,9 +88,9 @@ fun HomePage(player: PlayerController, nav: NavHostController) {
     val (home, retry, _) = rememberRefreshableLoad(
         "home", Lang.youtubeCode, false, fresh = { c.youtubeMusic.homeFeed(fresh = true) },
     ) { c.youtubeMusic.homeFeed() }
-    val (forYou, _, _) = rememberRefreshableLoad(
-        "for-you", Lang.youtubeCode, fresh = { c.recommender.forYou(Lang.youtubeCode, fresh = true) },
-    ) { c.recommender.forYou(Lang.youtubeCode) }
+    val (forYou, refreshForYou) = dev.spooteer.ui.screens.rememberForYou()
+    val account by c.account.state.collectAsStateWithLifecycle()
+    var refreshing by remember { mutableStateOf(false) }
     val open: (CollectionRef) -> Unit = { nav.openCollection(it) }
     val play: (CollectionRef) -> Unit = { playCollection(context, player, it, scope) }
 
@@ -111,7 +115,7 @@ fun HomePage(player: PlayerController, nav: NavHostController) {
             if (topArtist != null) ArtistHero(
                 topArtist.key, topArtist.value.sumOf { it.count },
                 topArtist.value.sortedByDescending { it.count }.map { it.track }, player, open,
-            ) else Hero(local.recent.filterNot { it.video }, local.liked, player)
+            ) else Hero(dev.spooteer.data.local.Taste.recentSongs(local), local.liked, player)
         }
 
         val topTracks = local.plays.values.sortedByDescending { it.count }.map { it.track }.filterNot { it.video }.take(5)
@@ -132,7 +136,10 @@ fun HomePage(player: PlayerController, nav: NavHostController) {
         if (hero != null) item(key = "mixes") {
             Column {
                 SectionHead(hero.title.ifBlank { tr("Racikan untukmu", "Made for you") },
-                    subtitle = tr("Dari kebiasaan dengarmu", "From what you listen to"))
+                    subtitle = if (account is dev.spooteer.data.account.AccountState.SignedIn) tr("Dari yang kamu dengar di semua perangkatmu", "From what you listen to on all your devices")
+                    else tr("Dari kebiasaan dengarmu", "From what you listen to"),
+                    action = if (personal == null) null else if (refreshing) tr("Memuat…", "Loading…") else tr("Segarkan", "Refresh"),
+                    onAction = { if (!refreshing) scope.launch { refreshing = true; try { refreshForYou() } finally { refreshing = false } } })
                 Spacer(Modifier.height(14.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     items(hero.items.distinctBy { it.id }.take(10), key = { it.id }) { ref -> TallCard(ref, { open(ref) }) }

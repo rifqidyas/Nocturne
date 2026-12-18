@@ -38,7 +38,7 @@ class YtMusicProvider(
     private val account: YtmAccount? = null,
     /** Where the last Home is kept for an instant start (null = memory only, e.g. tests). */
     private val diskCacheDir: java.io.File? = null,
-) : MetadataProvider {
+) : MetadataProvider, SongSource {
     override val name = "YouTube Music"
     override val requiresLogin = false
 
@@ -320,7 +320,7 @@ class YtMusicProvider(
     // ---- Radio for Autoplay ------------------------------------------------------------
 
     /** YouTube Music's own radio for the song ("next" with RDAMVM), songs only, no repeats. */
-    suspend fun similarSongs(seedVideoId: String, artist: String?, exclude: Set<String>, limit: Int = 25): List<Track> {
+    override suspend fun similarSongs(seedVideoId: String, artist: String?, exclude: Set<String>, limit: Int): List<Track> {
         val fromRadio = runCatching {
             val root = api.post("next", mapOf(
                 "videoId" to InnerTube.str(seedVideoId),
@@ -341,7 +341,7 @@ class YtMusicProvider(
     // ---- "Buka artis" / "Buka album" -------------------------------------------------------
 
     /** Artist page: instant with the id from InnerTube, else read it from the song's "next" data. */
-    suspend fun findArtist(track: Track, videoId: String?): CollectionRef? {
+    override suspend fun findArtist(track: Track, videoId: String?): CollectionRef? {
         val name = track.artists.firstOrNull().orEmpty()
         track.artistId?.let { return artistRef(it, name) }
         videoId?.let { id -> songInfo(id)?.artistId?.let { return artistRef(it, name) } }

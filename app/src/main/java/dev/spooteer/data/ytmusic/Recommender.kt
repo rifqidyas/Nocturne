@@ -1,5 +1,7 @@
 package dev.spooteer.data.ytmusic
 
+import dev.spooteer.data.curation.KnownSongs
+import dev.spooteer.data.local.ArtistTaste
 import dev.spooteer.data.local.LocalState
 import dev.spooteer.data.local.Taste
 import dev.spooteer.data.local.TasteProfile
@@ -10,145 +12,189 @@ import dev.spooteer.data.model.HomeFeed
 import dev.spooteer.data.model.HomeSection
 import dev.spooteer.data.model.Track
 import dev.spooteer.i18n.tr
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.random.Random
+
+/** Where recommendations come from: YouTube Music, or a stand-in in tests. */
+interface SongSource {
+    suspend fun collection(ref: CollectionRef): CollectionDetail
+    suspend fun findArtist(track: Track, videoId: String?): CollectionRef?
+    /** Songs that go with [seedVideoId] (its radio). */
+    suspend fun similarSongs(seedVideoId: String, artist: String?, exclude: Set<String>, limit: Int = 25): List<Track>
+}
 
 /**
- * Home's "Untukmu" from your own listening, not from YouTube Music's Home:
- * the artists and songs you play, like, save and download most (computed on the
- * phone) pick what is shown. YouTube Music is only asked for songs/albums
- * related to those (song radio, artist pages).
+ * Home's "Untukmu" from your own listening, not YouTube Music's generic Home:
+ * the artists and songs you play, like, save and download most pick what is shown. Signed in to
+ * a Nocturne account that is what you did on all your devices. The choosing happens on this
+ * device; YouTube Music is only asked for songs/albums related to single songs and artists.
  */
 class Recommender(
-    private val ytm: YtMusicProvider,
+    private val ytm: SongSource,
     private val state: () -> LocalState,
-    private val videoIdOf: (Track) -> String?,
+    /** The YouTube recording of a song, looked up when this device doesn't know it yet; null: none. */
+    private val videoId: suspend (Track) -> String?,
     private val cacheFile: java.io.File?,
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    @Volatile private var cached: Pair<Long, HomeFeed>? = null
     private val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+    /** The same screen can ask from two places at once (Windows): one builds, the other gets its result. */
+    private val lock = Mutex()
+    @Volatile private var cached: Saved? = null
 
+    /** [gist]: the taste it was made for. */
     @kotlinx.serialization.Serializable
-    private data class Saved(val savedAt: Long, val language: String, val feed: HomeFeed)
+    private data class Saved(val savedAt: Long, val language: String, val feed: HomeFeed, val gist: List<String> = emptyList())
 
     /** null = not enough listening yet (Home then shows YouTube Music's picks). */
-    suspend fun forYou(language: String, fresh: Boolean = false): HomeFeed? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        forYouNow(language, fresh)
-    }
-
-    private suspend fun forYouNow(language: String, fresh: Boolean): HomeFeed? {
-        val now = System.currentTimeMillis()
-        if (!fresh) {
-            cached?.let { (at, feed) -> if (now - at < CACHE_MS) return feed }
+    suspend fun forYou(language: String, fresh: Boolean = false): HomeFeed? = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val now = clock()
             // Last copy from disk: Home appears at once on app start.
-            readDisk(language)?.let { (at, feed) ->
-                cached = at to feed
-                if (now - at < STALE_MS) return feed
-            }
+            val old = (cached ?: readDisk())?.takeIf { it.language == language && now - it.savedAt < KEEP_MS }
+            cached = old
+            val profile = Taste.profile(state(), now)
+            if (!fresh && old != null && !old.isOutdated(profile, now)) return@withLock old.feed
+            if (!profile.isUsable) return@withLock null
+            // Other songs every few hours, and on every pull to refresh.
+            val (feed, reached) = build(profile, Random(if (fresh) now else now / ROTATE_MS))
+            // No connection: what was there is better than the little that can be made offline.
+            if (!reached && old != null) return@withLock old.feed
+            if (feed.sections.isEmpty()) return@withLock null
+            if (reached) Saved(now, language, feed, profile.gist).let { cached = it; writeDisk(it) }
+            feed
         }
-        val profile = Taste.profile(state(), now)
-        if (!profile.isUsable) return null
-        val feed = build(profile)
-        if (feed.sections.isEmpty()) return null
-        cached = now to feed
-        writeDisk(language, feed)
-        return feed
     }
 
-    private suspend fun build(p: TasteProfile): HomeFeed = coroutineScope {
+    /** What [forYou] gave is no longer right: your taste moved (or there was none yet), or it is hours old. */
+    suspend fun outdated(language: String): Boolean = withContext(Dispatchers.Default) {
+        val now = clock()
+        val profile = Taste.profile(state(), now)
+        profile.isUsable && cached.let { it == null || it.language != language || it.isOutdated(profile, now) }
+    }
+
+    private fun Saved.isOutdated(p: TasteProfile, now: Long) = now - savedAt > STALE_MS || Taste.moved(gist, p.gist)
+
+    /** The feed, and whether YouTube Music answered at all. */
+    private suspend fun build(p: TasteProfile, random: Random): Pair<HomeFeed, Boolean> = coroutineScope {
+        val gone = state().unavailable
+        fun usable(list: List<Track>) = list.filter { it.id !in gone }
         val topArtists = p.artists.take(6)
         // Artist pages (photo, albums, similar artists), in parallel.
         val pages = topArtists.map { a ->
-            async { withTimeoutOrNull(12_000) { runCatching { artistPage(a) }.getOrNull() } }
+            async { withTimeoutOrNull(TIMEOUT_MS) { runCatching { artistPage(a) }.getOrNull() } }
         }
-        // Mix from your three most listened songs; one radio per favourite artist.
-        val mixSeeds = p.songs.filter { videoIdOf(it) != null }.take(3)
-        val mix = async { radio(mixSeeds, p.known, limit = 24) }
-        val byArtist = topArtists.take(3).map { a ->
-            async { a to radio(a.songs.filter { videoIdOf(it) != null }.take(2), p.known, limit = 15) }
-        }
+        // Mix from three of your most listened songs; a radio for two or three of your artists.
+        val mix = async { radio(pick(usable(p.songs).take(12), 3, random), p.known, limit = 24, perArtist = 3) }
+        val lately = async { radio(pick(usable(p.lately).take(10), 3, random), p.known, limit = 16, perArtist = 3) }
+        val byArtist = pick(topArtists, 3, random).map { a -> async { a to radio(pick(usable(a.songs).take(6), 2, random), p.known, limit = 15) } }
+        // One of your playlists, another one next time.
+        val playlist = state().playlists.filter { it.tracks.size >= 5 }.let { if (it.isEmpty()) null else it[random.nextInt(it.size)] }
+        val likePlaylist = async { playlist?.let { radio(usable(it.tracks).filterNot { t -> t.video }.shuffled(random).take(3), p.known, limit = 16, perArtist = 3) }.orEmpty() }
+
         val pageResults = pages.awaitAll()
         val mixSongs = mix.await()
+        val latelySongs = lately.await()
+        val artistSongs = byArtist.awaitAll()
+        val playlistSongs = likePlaylist.await()
+        val reached = pageResults.any { it != null } || mixSongs.isNotEmpty() || artistSongs.any { it.second.isNotEmpty() }
 
-        buildList {
-            // Big cards at the top: albums and playlists by the artists you play most.
-            val fromArtists = interleave(pageResults.map { d ->
-                d?.related.orEmpty().filter { it.kind == CollectionType.ALBUM || it.kind == CollectionType.PLAYLIST }.take(4)
-            }).distinctBy { it.id }.take(8)
-            if (fromArtists.isNotEmpty()) add(HomeSection(tr("Dari artis favoritmu", "From your favourite artists"), fromArtists))
+        // A song shows up once on Home, whichever version of it.
+        val shown = HashSet<String>()
+        fun new(songs: List<Track>) = songs.filter { shown.add(KnownSongs.nameKey(it) ?: it.id) }
+        val sections = ArrayList<HomeSection>()
+        fun songs(title: String, list: List<Track>) { if (list.size >= 4) sections += HomeSection(title, emptyList(), tracks = list) }
 
-            if (mixSongs.size >= 4) add(HomeSection(tr("Mix untukmu", "Your mix"), emptyList(), tracks = mixSongs))
+        // Big cards at the top: albums and playlists by the artists you play most.
+        val fromArtists = interleave(pageResults.map { d ->
+            d?.related.orEmpty().filter { it.kind == CollectionType.ALBUM || it.kind == CollectionType.PLAYLIST }.take(4)
+        }).distinctBy { it.id }.take(8)
+        if (fromArtists.isNotEmpty()) sections += HomeSection(tr("Dari artis favoritmu", "From your favourite artists"), fromArtists)
 
-            if (p.playAgain.size >= 4) add(HomeSection(tr("Putar lagi", "Play again"), emptyList(), tracks = p.playAgain.take(16)))
+        songs(tr("Mix untukmu", "Your mix"), new(mixSongs))
+        songs(tr("Dari yang baru kamu dengar", "From what you played lately"), new(latelySongs))
+        songs(tr("Putar lagi", "Play again"), p.playAgain.take(16))
+        artistSongs.forEach { (a, list) -> songs(tr("Karena kamu suka ${a.name}", "Because you like ${a.name}"), new(list)) }
+        if (playlist != null) songs(tr("Cocok dengan playlist ${playlist.name}", "Goes with your playlist ${playlist.name}"), new(playlistSongs))
 
-            val shown = HashSet(mixSongs.map { it.id })
-            byArtist.awaitAll().forEach { (a, songs) ->
-                val fresh = songs.filter { shown.add(it.id) }
-                if (fresh.size >= 4) add(HomeSection(tr("Karena kamu suka ${a.name}", "Because you like ${a.name}"), emptyList(), tracks = fresh))
-            }
+        // Two names you play can lead to the same artist page: show it once.
+        val artistRefs = topArtists.zip(pageResults).mapNotNull { (a, d) ->
+            d?.ref?.copy(title = a.name, subtitle = tr("Artis", "Artist"))
+        }.distinctBy { it.id }
+        if (artistRefs.size >= 2) sections += HomeSection(tr("Artis favoritmu", "Your favourite artists"), artistRefs)
+        songs(tr("Lama tidak kamu putar", "You haven't played in a while"), p.missed.take(16))
 
-            // Two names you play can lead to the same artist page: show it once.
-            val artistRefs = topArtists.zip(pageResults).mapNotNull { (a, d) ->
-                d?.ref?.copy(title = a.name, subtitle = tr("Artis", "Artist"))
-            }.distinctBy { it.id }
-            if (artistRefs.size >= 2) add(HomeSection(tr("Artis favoritmu", "Your favourite artists"), artistRefs))
-
-            // Artists like the ones you play, that you don't listen to yet.
-            val mine = topArtists.mapTo(HashSet()) { it.name.lowercase() } + p.artists.mapNotNull { it.artistId }
-            val similar = interleave(pageResults.map { d -> d?.related.orEmpty().filter { it.kind == CollectionType.ARTIST } })
-                .distinctBy { it.id }
-                .filter { it.title.lowercase() !in mine && it.id.removePrefix(YtmParser.PREFIX) !in mine }
-                .take(10)
-            if (similar.size >= 3) add(HomeSection(tr("Mungkin kamu suka", "You might like"), similar))
-        }.let { HomeFeed(it, emptyList()) }
+        // Artists like the ones you play, that you don't listen to yet.
+        val mine = p.artists.mapTo(HashSet()) { it.name.lowercase() } + p.artists.mapNotNull { it.artistId }
+        val similar = interleave(pageResults.map { d -> d?.related.orEmpty().filter { it.kind == CollectionType.ARTIST } })
+            .distinctBy { it.id }
+            .filter { it.title.lowercase() !in mine && it.id.removePrefix(YtmParser.PREFIX) !in mine }
+            .take(10)
+        if (similar.size >= 3) sections += HomeSection(tr("Mungkin kamu suka", "You might like"), similar)
+        HomeFeed(sections, emptyList()) to reached
     }
 
-    private suspend fun artistPage(a: dev.spooteer.data.local.ArtistTaste): CollectionDetail? {
+    private suspend fun artistPage(a: ArtistTaste): CollectionDetail? {
         val ref = a.artistId?.let { CollectionRef(YtmParser.PREFIX + it, CollectionType.ARTIST.name, a.name, tr("Artis", "Artist")) }
-            ?: a.songs.firstNotNullOfOrNull { t -> videoIdOf(t)?.let { vid -> runCatching { ytm.findArtist(t, vid) }.getOrNull() } }
+            ?: a.songs.take(3).firstNotNullOfOrNull { t -> videoId(t)?.let { vid -> runCatching { ytm.findArtist(t, vid) }.getOrNull() } }
             ?: return null
         if (!ref.id.startsWith(YtmParser.PREFIX)) return null
         return ytm.collection(ref)
     }
 
-    /** Song radio from [seeds], interleaved, without the songs you already know. */
-    private suspend fun radio(seeds: List<Track>, known: Set<String>, limit: Int): List<Track> = coroutineScope {
+    /**
+     * Song radio from [seeds], interleaved, without the songs you already know (in any version)
+     * and with at most [perArtist] songs by one artist.
+     */
+    private suspend fun radio(seeds: List<Track>, known: KnownSongs, limit: Int, perArtist: Int = Int.MAX_VALUE): List<Track> = coroutineScope {
         val lists = seeds.map { t ->
             async {
-                val vid = videoIdOf(t) ?: return@async emptyList()
-                withTimeoutOrNull(12_000) {
+                withTimeoutOrNull(TIMEOUT_MS) {
+                    val vid = videoId(t) ?: return@withTimeoutOrNull null
                     runCatching { ytm.similarSongs(vid, t.artists.firstOrNull(), exclude = emptySet(), limit = 25) }.getOrNull()
                 }.orEmpty()
             }
         }.awaitAll()
-        val all = interleave(lists).distinctBy { it.id }.filter { !it.video }
-        val new = all.filter { it.id !in known }
+        val count = HashMap<String, Int>()
+        // Released songs (they have an album). A song that only exists as an upload leads to a radio
+        // of other people's uploads: covers, mashups, lyric videos.
+        val found = interleave(lists).filter { !it.video }
+        val released = found.filter { it.album != null || it.albumId != null }
+        val all = (if (released.size >= 4) released else found).distinctBy { KnownSongs.nameKey(it) ?: it.id }
+        val (mine, new) = all.partition { it in known }
         // Mostly new songs; topped up with ones you know when the radio is short.
-        (if (new.size >= limit / 2) new else new + all.filter { it.id in known }).take(limit)
+        (if (new.size >= limit / 2) new else new + mine)
+            .filter { t -> count.merge(t.artists.firstOrNull().orEmpty().lowercase(), 1, Int::plus)!! <= perArtist }
+            .take(limit)
     }
 
-    private fun readDisk(language: String): Pair<Long, HomeFeed>? = runCatching {
-        val f = cacheFile?.takeIf { it.exists() } ?: return null
-        val saved = json.decodeFromString(Saved.serializer(), f.readText())
-        if (saved.language != language || System.currentTimeMillis() - saved.savedAt > 12 * 60 * 60_000L) null
-        else saved.savedAt to saved.feed
+    private fun readDisk(): Saved? = runCatching {
+        cacheFile?.takeIf { it.exists() }?.let { json.decodeFromString(Saved.serializer(), it.readText()) }
     }.getOrNull()
 
-    private fun writeDisk(language: String, feed: HomeFeed) {
+    private fun writeDisk(saved: Saved) {
         val f = cacheFile ?: return
         runCatching {
             val tmp = java.io.File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(json.encodeToString(Saved.serializer(), Saved(System.currentTimeMillis(), language, feed)))
+            tmp.writeText(json.encodeToString(Saved.serializer(), saved))
             dev.spooteer.data.local.replaceFile(tmp, f)
         }
     }
 
     companion object {
-        private const val CACHE_MS = 30 * 60_000L
-        /** A copy from disk older than this is rebuilt (your taste may have moved on). */
+        private const val TIMEOUT_MS = 12_000L
+        /** Older than this: made again (the old one stays in view meanwhile). */
         private const val STALE_MS = 3 * 60 * 60_000L
+        /** Older than this: not even shown at app start. */
+        private const val KEEP_MS = 12 * 60 * 60_000L
+        private const val ROTATE_MS = 6 * 60 * 60_000L
 
         /** a1, b1, c1, a2, b2, ...: every source gets a turn near the top. */
         fun <T> interleave(lists: List<List<T>>): List<T> {
@@ -156,6 +202,19 @@ class Recommender(
             val max = lists.maxOfOrNull { it.size } ?: 0
             for (i in 0 until max) lists.forEach { l -> if (i < l.size) out += l[i] }
             return out
+        }
+
+        /** [n] of [list] (best first), in that order: the first ones most of the time, the others now and then. */
+        fun <T> pick(list: List<T>, n: Int, random: Random): List<T> {
+            val left = list.indices.toMutableList()
+            val out = ArrayList<Int>()
+            while (out.size < n && left.isNotEmpty()) {
+                val weights = left.map { 1.0 / (it + 2) }
+                var x = random.nextDouble() * weights.sum()
+                val at = weights.indexOfFirst { w -> x -= w; x < 0 }.takeIf { it >= 0 } ?: left.lastIndex
+                out += left.removeAt(at)
+            }
+            return out.sorted().map(list::get)
         }
     }
 }
