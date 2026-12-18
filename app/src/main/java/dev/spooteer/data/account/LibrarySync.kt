@@ -66,6 +66,8 @@ private data class SyncFile(
     /** Server times of the name / photo this device has (profile/nameAt, profile/photoAt). */
     val seenNameAt: Long = 0,
     val seenPhotoAt: Long = 0,
+    /** This device's settings as last recorded in (or first taken from) the account. */
+    val settings: SyncSettings? = null,
     /** Last time everything was fetched (once a day, a safety net for the "since" queries). */
     val fullAt: Long = 0,
 )
@@ -98,6 +100,9 @@ class LibrarySync(
     private val mutex = Mutex()
     /** Read from disk when syncing starts (not on the thread that creates this). */
     @Volatile private var data = SyncFile()
+
+    /** Which copy of the settings is this device's. */
+    private val settingsKey = SyncKeys.of(device.platform.lowercase())
 
     private val deviceId: String by lazy { plain.get(K_DEVICE) ?: UUID.randomUUID().toString().also { plain.put(K_DEVICE, it) } }
 
@@ -185,7 +190,7 @@ class LibrarySync(
         // Record changes made here as they happen (also offline), then send them.
         launch {
             store.state
-                .map { listOf(it.playlists, it.liked, it.playHistory, it.plays) }
+                .map { listOf(it.playlists, it.liked, it.playHistory, it.plays, it.settings) }
                 .distinctUntilChanged { a, b -> a.indices.all { a[it] === b[it] } }
                 .debounce(700)
                 .collect {
@@ -197,7 +202,7 @@ class LibrarySync(
                         // shown other devices' changes meanwhile (those aren't changes made here).
                         val r = recordAll(data.lib, store.state.value, System.currentTimeMillis(), joining = false)
                         if (r.changed.isEmpty()) false
-                        else { data = data.copy(lib = r.library, dirty = data.dirty + r.changed); saveSoon(); true }
+                        else { data = data.copy(lib = r.library, dirty = data.dirty + r.changed, settings = r.settings); saveSoon(); true }
                     } }.getOrElse { e -> if (e is CancellationException) throw e; false }
                     if (changed) kick.trySend(Unit)
                 }
@@ -578,32 +583,57 @@ class LibrarySync(
             val s = store.state.value
             val now = System.currentTimeMillis()
             val rec = recordAll(data.lib, s, now, joining = !data.joined)
-            val merged = merge(rec.library)
+            val (merged, changed, settings) = joinSettings(rec.copy(library = merge(rec.library)), s.settings, now)
             val old = s.playlists.associateBy { it.id }
             val playlists = SyncProjection.playlists(merged).map { p -> old[p.id]?.takeIf { it == p } ?: p }
                 .let { if (it == s.playlists) s.playlists else it }
             val liked = SyncProjection.liked(merged).let { if (it == s.liked) s.liked else it }
             val history = SyncActivity.shownHistory(merged, s.playHistory, now).let { if (it == s.playHistory) s.playHistory else it }
             val plays = SyncActivity.shownPlays(merged, s.playHistory, now).let { if (it == s.plays) s.plays else it }
+            val shown = settings!!.applyTo(s.settings).let { if (it == s.settings) s.settings else it }
             val ok = store.tryUpdate { cur ->
                 when {
-                    cur.playlists !== s.playlists || cur.liked !== s.liked || cur.playHistory !== s.playHistory || cur.plays !== s.plays -> null
-                    playlists === s.playlists && liked === s.liked && history === s.playHistory && plays === s.plays -> cur
-                    else -> cur.copy(playlists = playlists, liked = liked, playHistory = history, plays = plays)
+                    cur.settings !== s.settings || cur.playlists !== s.playlists || cur.liked !== s.liked || cur.playHistory !== s.playHistory || cur.plays !== s.plays -> null
+                    playlists === s.playlists && liked === s.liked && history === s.playHistory && plays === s.plays && shown === s.settings -> cur
+                    else -> cur.copy(playlists = playlists, liked = liked, playHistory = history, plays = plays, settings = shown)
                 }
             }
             if (ok) {
-                data = data.copy(lib = merged, dirty = data.dirty + rec.changed)
+                data = data.copy(lib = merged, dirty = data.dirty + changed, settings = settings)
                 return
             }
         }
     }
 
-    /** Everything that changed here: playlists, likes, plays and history. */
-    private fun recordAll(lib: SyncLibrary, s: dev.spooteer.data.local.LocalState, now: Long, joining: Boolean): SyncRecorder.Result {
+    private data class Recorded(val library: SyncLibrary, val changed: Set<String>, val settings: SyncSettings?)
+
+    /**
+     * The first time this device syncs its settings. Signing in here for the first
+     * time: the account's copy is taken over, except for what was already changed on this device. The
+     * account has none yet: it gets this device's. Signed in since before settings were synced:
+     * nothing changes here.
+     */
+    private fun joinSettings(r: Recorded, here: dev.spooteer.data.local.AppSettings, now: Long): Recorded {
+        if (r.settings != null) return r
+        val mine = SyncSettings.of(here)
+        val kept = r.library.meta.s[settingsKey]
+            ?: return Recorded(r.library.withSettings(mine.copy(at = now)), r.changed + SyncKeys.META, mine)
+        return r.copy(settings = if (data.joined) mine else mine.filledFrom(kept))
+    }
+
+    private fun SyncLibrary.withSettings(s: SyncSettings) = copy(meta = meta.copy(s = meta.s + (settingsKey to s)))
+
+    /** Everything that changed here: playlists, likes, plays, history and settings. */
+    private fun recordAll(lib: SyncLibrary, s: dev.spooteer.data.local.LocalState, now: Long, joining: Boolean): Recorded {
         val a = SyncRecorder.record(lib, s.playlists, s.liked, now)
         val b = SyncActivity.record(a.library, s.playHistory, s.plays, now, SyncKeys.of(deviceId), joining)
-        return SyncRecorder.Result(b.library, a.changed + b.changed)
+        // Compared with what this device had, not with the account: two phones with their own
+        // settings would otherwise keep overwriting each other.
+        val before = data.settings
+        val settings = SyncSettings.of(s.settings)
+        if (before == null || before.same(settings)) return Recorded(b.library, a.changed + b.changed, before)
+        val at = maxOf(now, (b.library.meta.s[settingsKey]?.at ?: 0) + 1)
+        return Recorded(b.library.withSettings(settings.copy(at = at)), a.changed + b.changed + SyncKeys.META, settings)
     }
 
     /**

@@ -68,9 +68,13 @@ data class SyncLike(val t: Track, val a: Long = 0, val r: Long = 0, val u: Long 
     val present: Boolean get() = a > r
 }
 
-/** Order of the playlists in your library (playlist ids). */
+/**
+ * Order of the playlists in your library ([o], playlist ids) and [s]: your settings, one copy per
+ * kind of device ("android", "windows"). Versions before 2.0 drop [s] when they send a new order;
+ * the next device that has it puts it back.
+ */
 @Serializable
-data class SyncMeta(val o: List<String> = emptyList(), val at: Long = 0, val u: Long = 0)
+data class SyncMeta(val o: List<String> = emptyList(), val at: Long = 0, val u: Long = 0, val s: Map<String, SyncSettings> = emptyMap())
 
 /** Everything that is synced, keyed like the database: playlists/<key>, liked/<key>, meta. */
 @Serializable
@@ -139,7 +143,9 @@ object SyncMerge {
 
     fun meta(x: SyncMeta, y: SyncMeta): SyncMeta {
         if (x == y) return x
-        return latest(x.at, x.copy(u = 0), y.at, y.copy(u = 0)).copy(u = maxOf(x.u, y.u))
+        val settings = HashMap(x.s)
+        for ((k, v) in y.s) settings[k] = settings[k]?.let { latest(it.at, it, v.at, v) } ?: v
+        return SyncMeta(latest(x.at, x.o, y.at, y.o), maxOf(x.at, y.at), maxOf(x.u, y.u), settings)
     }
 
     fun playlist(x: SyncPlaylist, y: SyncPlaylist): SyncPlaylist {

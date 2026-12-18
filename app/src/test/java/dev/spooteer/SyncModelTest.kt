@@ -3,8 +3,10 @@ package dev.spooteer
 import dev.spooteer.data.account.SyncKeys
 import dev.spooteer.data.account.SyncLibrary
 import dev.spooteer.data.account.SyncMerge
+import dev.spooteer.data.account.SyncMeta
 import dev.spooteer.data.account.SyncProjection
 import dev.spooteer.data.account.SyncRecorder
+import dev.spooteer.data.account.SyncSettings
 import dev.spooteer.data.local.LocalStore
 import dev.spooteer.data.model.LocalPlaylist
 import dev.spooteer.data.model.Track
@@ -375,5 +377,18 @@ class SyncModelTest {
         assertEquals("a%2Eb%2Fc%23d%24e%5Bf%5D", SyncKeys.of("a.b/c#d\$e[f]"))
         assertEquals("_123", SyncKeys.of("123"))
         assertFalse(SyncKeys.of("x%y") == SyncKeys.of("x%25y"))
+    }
+
+    @Test fun settingsSurviveAnOlderVersionSendingItsOrder() {
+        val red = SyncSettings(palette = "sakura", at = 5); val blue = SyncSettings(palette = "nocturne", at = 9)
+        val mine = SyncMeta(listOf("p1"), at = 3, s = mapOf("android" to red))
+        val old = SyncMeta(listOf("p2", "p1"), at = 8) // 1.6 doesn't know settings
+        val both = SyncMerge.meta(mine, old)
+        assertEquals(SyncMeta(listOf("p2", "p1"), at = 8, s = mapOf("android" to red)), both)
+        assertFalse("sent again", SyncMerge.sameMeta(both, old))
+        // The one changed last, separately for phone and Windows, in any order.
+        val other = SyncMeta(s = mapOf("android" to blue, "windows" to red))
+        assertEquals(mapOf("android" to blue, "windows" to red), SyncMerge.meta(mine, other).s)
+        assertEquals(SyncMerge.meta(mine, other), SyncMerge.meta(other, mine))
     }
 }

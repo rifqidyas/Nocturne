@@ -106,7 +106,7 @@ fun NocturneAccountCard(
                 Text(
                     when {
                         state == AccountState.Unavailable -> tr("Belum tersedia di versi ini", "Not available in this build")
-                        user == null -> tr("Sinkronkan playlist dan lagu disukai antara HP dan Windows", "Sync playlists and liked songs between phone and Windows")
+                        user == null -> tr("Sinkronkan playlist dan lagu disukai antara HP dan Windows, dan simpan pengaturanmu", "Sync playlists and liked songs between phone and Windows, and keep your settings")
                         else -> user.email.orEmpty()
                     },
                     style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -146,8 +146,8 @@ fun NocturneAccountCard(
             onDismissRequest = { confirmSignOut = false },
             title = { Text(tr("Keluar dari akun?", "Sign out?")) },
             text = { Text(tr(
-                "Playlist dan lagu disukai tetap tersimpan di perangkat ini, tapi tidak tersinkron lagi sampai Anda masuk kembali.",
-                "Your playlists and liked songs stay on this device, but stop syncing until you sign in again.",
+                "Playlist, lagu disukai, dan pengaturan tetap tersimpan di perangkat ini, tapi tidak tersinkron lagi sampai Anda masuk kembali.",
+                "Your playlists, liked songs and settings stay on this device, but stop syncing until you sign in again.",
             )) },
             confirmButton = { TextButton(onClick = { confirmSignOut = false; scope.launch { account.signOut() } }) { Text(tr("Keluar", "Sign out")) } },
             dismissButton = { TextButton(onClick = { confirmSignOut = false }) { Text(tr("Batal", "Cancel")) } },
@@ -296,8 +296,8 @@ private fun LoginDialog(account: NocturneAccount, onDone: () -> Unit) {
                 }
                 Text(
                     tr(
-                        "Playlist, lagu disukai, dan riwayat putar di perangkat ini digabung ke akun Anda. Nama dan versi Nocturne perangkat ini juga dicatat.",
-                        "Playlists, liked songs and play history on this device are merged into your account. This device's name and Nocturne version are noted too.",
+                        "Playlist, lagu disukai, dan riwayat putar di perangkat ini digabung ke akun Anda. Tema, warna, dan pengaturan lainnya ikut disimpan, terpisah untuk HP dan Windows. Nama dan versi Nocturne perangkat ini juga dicatat.",
+                        "Playlists, liked songs and play history on this device are merged into your account. Theme, colours and other settings are kept too, separately for phone and Windows. This device's name and Nocturne version are noted too.",
                     ),
                     style = MaterialTheme.typography.bodySmall, color = Sp.TextMuted,
                 )
@@ -321,10 +321,10 @@ private fun DeleteAccountDialog(account: NocturneAccount, sync: LibrarySync, onD
         text = {
             Column {
                 Text(tr(
-                    "Akun dan semua playlist serta lagu disukai yang tersimpan di akun akan dihapus permanen dan tidak bisa dikembalikan. " +
-                        "Playlist yang ada di perangkat ini tetap tersimpan di perangkat ini.",
-                    "The account and all playlists and liked songs stored in it are deleted permanently and can't be restored. " +
-                        "Playlists on this device stay on this device.",
+                    "Akun dan semua playlist, lagu disukai, serta pengaturan yang tersimpan di akun akan dihapus permanen dan tidak bisa dikembalikan. " +
+                        "Playlist dan pengaturan di perangkat ini tidak ikut terhapus.",
+                    "The account and all playlists, liked songs and settings stored in it are deleted permanently and can't be restored. " +
+                        "Playlists and settings on this device stay.",
                 ))
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp)) }
             }

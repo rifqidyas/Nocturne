@@ -11,8 +11,10 @@ import dev.spooteer.data.account.NocturneAccount
 import dev.spooteer.data.account.SyncLibrary
 import dev.spooteer.data.account.SyncProjection
 import dev.spooteer.data.account.SyncStatus
+import dev.spooteer.data.local.AppSettings
 import dev.spooteer.data.local.LocalStore
 import dev.spooteer.data.local.PlainStore
+import dev.spooteer.data.local.SavedPalette
 import dev.spooteer.data.local.SecureStore
 import dev.spooteer.data.model.LocalPlaylist
 import dev.spooteer.data.model.Track
@@ -69,7 +71,7 @@ class AccountSyncTest {
 
     private fun song(n: String) = Track("yt:$n", "Song $n", listOf("Artist"))
 
-    private inner class Device(name: String) {
+    private inner class Device(name: String, platform: String = "Windows") {
         val dir: File = Files.createTempDirectory("nocturne-$name").toFile()
         val ctx = Context(File(dir, "files").apply { mkdirs() }, File(dir, "cache").apply { mkdirs() })
         val store = LocalStore(ctx)
@@ -80,7 +82,7 @@ class AccountSyncTest {
         )
         val sync = LibrarySync(
             ctx.filesDir, store, account, AccountDatabase(http, account, "${fake.base}/db"), plain,
-            dev.spooteer.data.account.DeviceInfo("Windows", name, "1.6.0"),
+            dev.spooteer.data.account.DeviceInfo(platform, name, "1.6.0"),
             retryDelays = listOf(200L, 400L, 800L),
         )
 
@@ -359,6 +361,69 @@ class AccountSyncTest {
         delay(1_500)
         assertEquals(3, count(phone, "X"))
         assertEquals(3, count(laptop, "X"))
+    }
+
+    private fun Device.set(f: (AppSettings) -> AppSettings) = store.update { it.copy(settings = f(it.settings)) }
+    private val Device.settings get() = store.state.value.settings
+    private suspend fun synced(d: Device) = eventually("${d.dir.name} synced") { d.sync.status.value is SyncStatus.Synced }
+    private fun kept(d: Device, platform: String) =
+        (((fake.user(d.account.signedIn!!.uid)?.get("meta") as? JsonObject)?.get("s") as? JsonObject)?.get(platform) as? JsonObject)
+
+    @Test fun settingsComeBackAfterInstallingAgain() = runBlocking {
+        val mine = listOf(SavedPalette("Punyaku", "c:FF8800"))
+        val phone = Device("phone", "Android")
+        phone.set { it.copy(themeMode = "DARK", palette = "sakura", savedPalettes = mine, streamCacheMb = 999, highQuality = false) }
+        phone.account.signUp("atur@example.com", "rahasia1", "Atur"); phone.go(); synced(phone)
+        // Changed after signing in, then signed out and in again: nothing is lost.
+        phone.set { it.copy(palette = "c:FF8800", crossfadeSec = 4) }
+        eventually("change sent") { (kept(phone, "android")?.get("palette") as? JsonPrimitive)?.content == "c:FF8800" }
+        val before = phone.settings
+        phone.account.signOut(); eventually("off") { phone.sync.status.value == SyncStatus.Off }
+        assertEquals(before, phone.settings)
+        phone.account.signIn("atur@example.com", "rahasia1"); synced(phone); delay(1_500)
+        assertEquals(before, phone.settings)
+
+        // A new phone: everything comes along, except what depends on the device and what was already chosen on it.
+        val again = Device("again", "Android")
+        again.set { it.copy(language = "EN", themeMode = "LIGHT") }
+        again.account.signIn("atur@example.com", "rahasia1"); again.go(); synced(again)
+        assertEquals(AppSettings(themeMode = "LIGHT", palette = "c:FF8800", savedPalettes = mine, language = "EN", crossfadeSec = 4), again.settings)
+
+        // Windows has its own copy: the phone's colours stay on the phone.
+        val laptop = Device("laptop")
+        laptop.account.signIn("atur@example.com", "rahasia1"); laptop.go(); synced(laptop)
+        assertEquals(AppSettings(), laptop.settings)
+        laptop.set { it.copy(palette = "aurora") }
+        eventually("laptop's copy") { (kept(laptop, "windows")?.get("palette") as? JsonPrimitive)?.content == "aurora" }
+        assertEquals("c:FF8800", (kept(laptop, "android")!!["palette"] as JsonPrimitive).content)
+        assertEquals(before, phone.settings)
+    }
+
+    @Test fun twoPhonesKeepTheirOwnSettings() = runBlocking {
+        val a = Device("a", "Android"); val b = Device("b", "Android")
+        a.account.signUp("dua@example.com", "rahasia1", "Dua"); a.go(); synced(a)
+        b.account.signIn("dua@example.com", "rahasia1"); b.go(); synced(b)
+        a.set { it.copy(palette = "sakura") }
+        eventually("a's colour kept") { (kept(a, "android")?.get("palette") as? JsonPrimitive)?.content == "sakura" }
+        b.set { it.copy(palette = "aurora") }
+        eventually("b's colour kept") { (kept(a, "android")?.get("palette") as? JsonPrimitive)?.content == "aurora" }
+        // Both fetch what the other did: nobody's colour changes, and they don't keep sending theirs.
+        a.store.toggleLiked(song("L1")); b.store.toggleLiked(song("L2"))
+        eventually("likes everywhere") { a.liked() == setOf("L1", "L2") && b.liked() == setOf("L1", "L2") }
+        delay(2_000)
+        assertEquals("sakura" to "aurora", a.settings.palette to b.settings.palette)
+        assertEquals("aurora", (kept(a, "android")!!["palette"] as JsonPrimitive).content)
+    }
+
+    @Test fun signedInBeforeSettingsWereSyncedKeepsThem() = runBlocking {
+        val phone = Device("phone", "Android")
+        phone.set { it.copy(palette = "sakura") }
+        phone.account.signUp("lama@example.com", "rahasia1", "Lama")
+        // As left behind by 1.6.0: already joined, no settings recorded.
+        File(phone.ctx.filesDir, "account_sync.json").writeText("""{"uid":"${phone.account.signedIn!!.uid}","joined":true}""")
+        phone.go(); synced(phone)
+        assertEquals("sakura", phone.settings.palette)
+        assertEquals("sakura", (kept(phone, "android")!!["palette"] as JsonPrimitive).content)
     }
 
     @Test fun nameAndPhotoAreTheSameOnEveryDevice() = runBlocking {

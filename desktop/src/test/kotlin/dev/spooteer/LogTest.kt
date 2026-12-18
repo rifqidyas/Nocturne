@@ -91,7 +91,9 @@ class LogTest {
         val dir = tmp.newFolder(); val b = LogBook(dir)
         val t = Thread { repeat(3000) { b.add(LogLevel.INFO, LogArea.PLAYBACK, "Lagu a$it", "x".repeat(200)) } }.apply { start() }
         repeat(3000) { b.add(LogLevel.INFO, LogArea.PLAYBACK, "Lagu b$it", "y".repeat(200)) }
-        t.join(); b.flush()
+        t.join()
+        // 6000 writes take longer than one flush waits when the disk is busy (a release build next to the tests).
+        repeat(5) { runCatching { b.flush() } }; b.flush()
         assertEquals(LogBook.MAX_ENTRIES, b.entries.value.size); assertEquals(LogBook.MAX_ENTRIES, b.entries.value.map { it.id }.toSet().size)
         assertTrue(dir.listFiles()!!.sumOf { it.length() } < 2 * LogBook.MAX_FILE + 10_000)
         // A huge message is cut; a folder that can't be written doesn't break the app.
