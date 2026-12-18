@@ -40,6 +40,8 @@ import dev.spooteer.ui.navigation.DesktopRoot
 import dev.spooteer.ui.theme.SpooteerTheme
 import dev.spooteer.ui.theme.ThemeMode
 import dev.spooteer.ui.theme.isDark
+import dev.spooteer.ui.theme.mode
+import dev.spooteer.ui.theme.paletteId
 import okio.Path.Companion.toOkioPath
 import java.awt.Dimension
 import kotlin.system.exitProcess
@@ -123,7 +125,8 @@ fun main() {
         ) {
             LaunchedEffect(Unit) { TitleBar.apply(window, true, 0x0F1E33, 0xC4D2E0) }
             CompositionLocalProvider(LocalContext provides context) {
-                SpooteerTheme(ThemeMode.DARK, dynamic = false) {
+                val state by container.store.state.collectAsState()
+                SpooteerTheme(if (state.settings.mode == ThemeMode.MONO) ThemeMode.MONO else ThemeMode.DARK, state.settings.paletteId) {
                     androidx.compose.material3.MaterialTheme(typography = androidx.compose.material3.MaterialTheme.typography.inInter()) {
                         dev.spooteer.ui.desktop.MiniPlayer(
                             player, pinned, onPin = { pinned = !pinned }, onExpand = { desktopNav.miniPlayer.value = false },
@@ -180,7 +183,7 @@ fun main() {
                     else if (dark) TitleBar.apply(window, true, 0x040508, 0xC4D2E0) else TitleBar.apply(window, false, 0xE2EBF4, 0x0D1B2E)
                 }
                 CompositionLocalProvider(LocalWindowChrome provides WindowChrome(appBar, buttonsWidth.dp)) {
-                    SpooteerTheme(mode, dynamic = false) {
+                    SpooteerTheme(state.settings) {
                         // All text in Inter on Windows.
                         androidx.compose.material3.MaterialTheme(typography = androidx.compose.material3.MaterialTheme.typography.inInter()) {
                             DesktopRoot(player, desktopNav)

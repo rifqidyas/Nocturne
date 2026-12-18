@@ -122,12 +122,12 @@ fun LibraryScreen(nav: NavHostController) {
             add(PinnedTile("liked", tr("Lagu yang Disukai", "Liked Songs"), tr("${local.liked.size} lagu", "${local.liked.size} songs"),
                 Icons.Default.Favorite, LikedGradient) { nav.openCollection(LikedRef) })
             if (ytmSignedIn) add(PinnedTile("ytm-liked", tr("Disukai di YouTube Music", "Liked on YouTube Music"), tr("Dari akun kamu", "From your account"),
-                Icons.Default.SmartDisplay, listOf(Color(0xFFB3261E), Color(0xFFD25550))) {
+                Icons.Default.SmartDisplay, listOf(Sp.tile(0xFFB3261E), Sp.tile(0xFFD25550))) {
                 nav.openCollection(dev.spooteer.data.ytmusic.YtMusicProvider.LIKED_MUSIC)
             })
         }
         if (f == LibFilter.ALL) add(PinnedTile("history", tr("Riwayat pemutaran", "Listening history"), tr("$historyCount lagu • 2 hari", "$historyCount songs • 2 days"),
-            Icons.Default.History, listOf(Color(0xFF4F86D9), Color(0xFF6FB3E8))) { nav.navigate("history") })
+            Icons.Default.History, listOf(Sp.tile(0xFF4F86D9), Sp.tile(0xFF6FB3E8))) { nav.navigate("history") })
         if (f == LibFilter.ALL || f == LibFilter.DOWNLOADED) add(PinnedTile("downloads", tr("Unduhan", "Downloads"), tr("${local.downloaded.size} lagu • offline", "${local.downloaded.size} songs • offline"),
             Icons.Default.DownloadForOffline, DownloadsGradient) { nav.openCollection(DownloadsRef) })
     }
@@ -221,7 +221,7 @@ private fun NewPlaylistButton(lite: Boolean, onClick: () -> Unit, modifier: Modi
             .semantics { role = Role.Button },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Default.Add, tr("Buat playlist", "New playlist"), tint = Color.White, modifier = Modifier.size(30.dp))
+        Icon(Icons.Default.Add, tr("Buat playlist", "New playlist"), tint = Sp.OnAccent, modifier = Modifier.size(30.dp))
     }
 }
 

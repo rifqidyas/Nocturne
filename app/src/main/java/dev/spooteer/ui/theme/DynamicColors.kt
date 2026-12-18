@@ -35,5 +35,7 @@ private fun dynamicSpColors(base: SpColors, context: android.content.Context): S
         divider = s.outlineVariant,
         glow = if (base.isDark) listOf(s.primary.copy(alpha = 0.30f), s.tertiary.copy(alpha = 0.12f), Color.Transparent)
         else listOf(s.primaryContainer.copy(alpha = 0.85f), s.tertiaryContainer.copy(alpha = 0.45f), Color.Transparent),
+        // Everything else follows the wallpaper's main colour too.
+        tone = Oklch.of(s.primary).let { (_, c, h) -> Tone.Of(WheelColor(h, c.coerceAtMost(WheelColor.MAX_CHROMA))) },
     )
 }

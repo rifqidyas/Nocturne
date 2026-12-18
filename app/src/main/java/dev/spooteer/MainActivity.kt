@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
                 val style = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
-            SpooteerTheme(mode, dynamic = state.settings.dynamicColor) { SpooteerRoot(player) }
+            SpooteerTheme(state.settings) { SpooteerRoot(player) }
         }
     }
 

@@ -125,7 +125,7 @@ fun Sidebar(
 
         Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).fillMaxWidth().height(1.dp).background(Dk.Edge))
         Box(Modifier.padding(horizontal = 10.dp)) {
-            NavRow(Icons.Outlined.Settings, tr("Pengaturan", "Settings"), route == "settings", onSettings)
+            NavRow(Icons.Outlined.Settings, tr("Pengaturan", "Settings"), route == "settings" || route == "appearance", onSettings)
         }
     }
 

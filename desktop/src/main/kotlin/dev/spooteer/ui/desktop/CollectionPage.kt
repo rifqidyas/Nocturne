@@ -205,7 +205,7 @@ fun CollectionPage(ref: CollectionRef, player: PlayerController, nav: NavHostCon
                     CollectionType.ARTIST -> tr("Artis", "Artist")
                     else -> (detail as? Load.Ok)?.data?.description?.takeIf { it.isNotBlank() && it.length < 40 }?.let { "Playlist · $it" } ?: "Playlist"
                 },
-                color = if (Sp.isDark) androidx.compose.ui.graphics.Color(0xFFA0E9FF) else Sp.AccentDark, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                color = if (Sp.isDark) Sp.shade(0xFFA0E9FF) else Sp.AccentDark, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
             )
             Text(title, style = display(32.sp), color = Sp.Text, maxLines = 3, overflow = TextOverflow.Ellipsis)
             Text(

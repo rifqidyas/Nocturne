@@ -70,7 +70,7 @@ fun SortButton(choices: SortChoices, sort: TrackSort, onPick: (TrackSort) -> Uni
         }
         DropdownMenu(
             expanded = open, onDismissRequest = { open = false }, offset = DpOffset(0.dp, 6.dp),
-            containerColor = if (Sp.isDark) Color(0xFF141B25) else Color.White, shape = RoundedCornerShape(14.dp),
+            containerColor = if (Sp.isDark) Sp.shade(0xFF141B25) else Color.White, shape = RoundedCornerShape(14.dp),
         ) {
             Text(
                 tr("Urutkan berdasarkan", "Sort by"), color = Dk.Muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,

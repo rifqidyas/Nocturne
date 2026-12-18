@@ -68,6 +68,7 @@ import dev.spooteer.ui.desktop.NowPlayingFull
 import dev.spooteer.ui.desktop.SearchPage
 import dev.spooteer.ui.desktop.SearchState
 import dev.spooteer.ui.screens.SettingsScreen
+import dev.spooteer.ui.theme.Sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
@@ -284,6 +285,7 @@ fun DesktopRoot(player: PlayerController, desktopNav: DesktopNav) {
                                 composable("downloads") { DownloadsPage(player, nav) }
                                 composable("import") { ImportPage(nav) }
                                 composable("settings") { Page { SettingsScreen(nav) } }
+                                composable("appearance") { Page { dev.spooteer.ui.screens.AppearanceScreen(nav) } }
                                 composable(
                                     "collection/{ref}",
                                     arguments = listOf(navArgument("ref") { type = NavType.StringType }),
@@ -376,6 +378,6 @@ private fun ToastHost(modifier: Modifier) {
     Text(
         m.text,
         color = Color.White,
-        modifier = modifier.widthIn(max = 520.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xEE1E2B3D)).padding(horizontal = 18.dp, vertical = 12.dp),
+        modifier = modifier.widthIn(max = 520.dp).clip(RoundedCornerShape(12.dp)).background(Sp.shade(0xEE1E2B3D)).padding(horizontal = 18.dp, vertical = 12.dp),
     )
 }

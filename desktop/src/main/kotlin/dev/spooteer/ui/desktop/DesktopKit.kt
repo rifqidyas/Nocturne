@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.spooteer.ui.components.TrackMenuAction
+import dev.spooteer.ui.theme.LocalSpColors
 import dev.spooteer.ui.theme.Sp
 
 /**
@@ -68,22 +69,22 @@ import dev.spooteer.ui.theme.Sp
  */
 object Dk {
     /** The sheet that holds the whole app, over the glow. */
-    val Glass: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0xCC0C121C) else Color(0xD9F7FBFF)
+    val Glass: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Sp.shade(0xCC0C121C) else Sp.shade(0xD9F7FBFF)
     /** Thin lines between the sheet's columns and around it. */
-    val Edge: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x1AA0E9FF) else Color(0x1A0D1B2E)
-    val Window: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0xFF0A1220) else Sp.Bg
-    val Panel: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x12FFFFFF) else Color(0xB3EAF3FC)
-    val Soft: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x1CFFFFFF) else Color(0xFFDDEBF8)
-    val Hover: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x12FFFFFF) else Color(0xFFE3EEF9)
-    val Line: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x1AFFFFFF) else Sp.Divider
-    val Selected: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0x262196F3) else Color(0xFFD7E8F8)
+    val Edge: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Sp.shade(0x1AA0E9FF) else Sp.shade(0x1A0D1B2E)
+    val Window: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Sp.shade(0xFF0A1220) else Sp.Bg
+    val Panel: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Sp.shade(0x12FFFFFF) else Sp.shade(0xB3EAF3FC)
+    val Soft: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Sp.shade(0x1CFFFFFF) else Sp.shade(0xFFDDEBF8)
+    val Hover: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Sp.shade(0x12FFFFFF) else Sp.shade(0xFFE3EEF9)
+    val Line: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Sp.shade(0x1AFFFFFF) else Sp.Divider
+    val Selected: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Sp.shade(0x262196F3) else Sp.shade(0xFFD7E8F8)
     val Muted: Color @Composable @ReadOnlyComposable get() = Sp.TextMuted
     val Dim: Color @Composable @ReadOnlyComposable get() = Sp.TextDim
     val Danger: Color @Composable @ReadOnlyComposable get() = if (Sp.isDark) Color(0xFFFF9B8F) else Color(0xFFC62828)
 
-    /** Main buttons: a soft ocean-blue gradient (two close blues, not a rainbow), dark text. */
-    val Primary: Brush = Brush.horizontalGradient(listOf(Color(0xFF2C9CF0), Color(0xFF4BB8FA)))
-    val OnPrimary = Color(0xFF04182E)
+    /** Main buttons: a soft gradient (two close shades, not a rainbow), dark text. */
+    val Primary: Brush @Composable @ReadOnlyComposable get() = Brush.horizontalGradient(LocalSpColors.current.primary)
+    val OnPrimary: Color @Composable @ReadOnlyComposable get() = LocalSpColors.current.onPrimary
 }
 
 /** Inter (SIL Open Font License, bundled in resources/font) for all text on Windows. */
@@ -215,7 +216,7 @@ fun SectionHead(title: String, modifier: Modifier = Modifier, subtitle: String? 
 fun TrackMenu(expanded: Boolean, actions: List<TrackMenuAction>, onDismiss: () -> Unit) {
     DropdownMenu(
         expanded = expanded, onDismissRequest = onDismiss,
-        containerColor = if (Sp.isDark) Color(0xFF141B25) else Color.White, shape = RoundedCornerShape(14.dp),
+        containerColor = if (Sp.isDark) Sp.shade(0xFF141B25) else Color.White, shape = RoundedCornerShape(14.dp),
     ) {
         actions.forEach { a ->
             val danger = a.label.startsWith("Hapus") || a.label.startsWith("Remove")

@@ -189,7 +189,7 @@ private fun MoreButtonFor(actions: List<TrackMenuAction>, onOpen: (Boolean) -> U
 @Composable
 fun OfflineDot(state: DlState?) {
     when (state) {
-        DlState.DONE -> Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF00A9FF)))
+        DlState.DONE -> Box(Modifier.size(10.dp).clip(CircleShape).background(Sp.shade(0xFF00A9FF)))
         DlState.DOWNLOADING, DlState.QUEUED -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = Sp.Accent)
         else -> Spacer(Modifier.size(10.dp))
     }

@@ -1,5 +1,11 @@
 package dev.spooteer.ui.screens
 
+import dev.spooteer.ui.components.ThemePicker
+import dev.spooteer.ui.components.PalettePicker
+import dev.spooteer.ui.components.appearanceSummary
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.foundation.clickable
 import dev.spooteer.ui.desktop.smoothVerticalScroll
 
 import androidx.compose.foundation.background
@@ -106,7 +112,7 @@ fun SettingsScreen(nav: NavHostController) {
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(20.dp)).background(Sp.Card).padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Color(0xFF16808C), Color(0xFF3A9FD8)))), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Sp.tile(0xFF16808C), Sp.tile(0xFF3A9FD8)))), contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Filled.PlaylistAdd, null, tint = Color.White)
                 }
                 Spacer(Modifier.width(14.dp))
@@ -142,77 +148,7 @@ fun SettingsScreen(nav: NavHostController) {
             }
 
             Section(tr("Tampilan", "Appearance"))
-            val currentMode = runCatching { ThemeMode.valueOf(settings.themeMode) }.getOrDefault(ThemeMode.SYSTEM)
-            ThemeMode.entries.forEach { mode ->
-                RadioRow(selected = mode == currentMode, title = mode.title()) {
-                    c.store.update { s -> s.copy(settings = s.settings.copy(themeMode = mode.name)) }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-            val hasBackground = settings.customBackground != 0L
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                val preview by CustomBackground.remember(settings.customBackground, lite = true)
-                Box(
-                    Modifier.size(width = 112.dp, height = 63.dp).clip(RoundedCornerShape(10.dp)).background(Sp.Card),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    preview?.let {
-                        androidx.compose.foundation.Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    } ?: Icon(Icons.Default.Image, null, tint = Sp.TextMuted)
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(tr("Latar belakang", "Background"))
-                    Text(tr("Gambar sendiri di belakang semua halaman", "Your own picture behind every page"), style = MaterialTheme.typography.bodySmall)
-                    Row {
-                        TextButton(onClick = {
-                            val file = pickImage(tr("Pilih gambar latar belakang", "Choose a background picture")) ?: return@TextButton
-                            c.appScope.launch {
-                                val ok = CustomBackground.saveFile(context, file)
-                                if (ok) c.store.update { s -> s.copy(settings = s.settings.copy(customBackground = System.currentTimeMillis())) }
-                                Toasts.show(if (ok) tr("Latar belakang dipasang", "Background set") else tr("Gambar tidak bisa dibuka", "Couldn't open that picture"))
-                            }
-                        }) { Text(if (hasBackground) tr("Ganti", "Change") else tr("Pilih gambar", "Choose picture"), color = Sp.Accent) }
-                        if (hasBackground) TextButton(onClick = {
-                            CustomBackground.clear(context)
-                            c.store.update { s -> s.copy(settings = s.settings.copy(customBackground = 0)) }
-                        }) { Text(tr("Hapus", "Remove"), color = Sp.TextDim) }
-                    }
-                }
-            }
-            if (hasBackground) {
-                var dim by remember(settings.backgroundDim) { mutableStateOf(settings.backgroundDim) }
-                Text(
-                    tr("Gelapkan gambar: ", "Darken picture: ") + "${(dim * 100).toInt()}%",
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, top = 6.dp),
-                )
-                Slider(
-                    value = dim, onValueChange = { dim = it }, valueRange = 0f..0.85f,
-                    onValueChangeFinished = { c.store.update { s -> s.copy(settings = s.settings.copy(backgroundDim = dim)) } },
-                    colors = SliderDefaults.colors(thumbColor = Sp.Accent, activeTrackColor = Sp.Accent),
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-            }
-
-            Spacer(Modifier.height(8.dp))
-            SwitchRow(
-                tr("Klik lirik untuk lompat", "Click lyrics to jump"),
-                tr("Klik satu baris lirik untuk memutar dari situ", "Click a lyric line to play from there"),
-                settings.tapLyricsToSeek,
-            ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(tapLyricsToSeek = on)) } }
-            Spacer(Modifier.height(8.dp))
-            SwitchRow(
-                tr("Tombol putar/jeda di cover", "Play/pause on the cover"),
-                tr("Di lirik layar penuh", "In full-screen lyrics"),
-                settings.lyricsCoverPlayPause,
-            ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(lyricsCoverPlayPause = on)) } }
-            Spacer(Modifier.height(8.dp))
-            SwitchRow(
-                tr("Mode ringan", "Lite mode"),
-                tr("Animasi lebih sedikit, untuk laptop yang kurang kuat", "Fewer animations, for slower laptops"),
-                c.isLiteMode(settings),
-            ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(liteMode = on)) } }
+            AppearanceRow(settings) { nav.navigate("appearance") }
 
             Section(tr("Pemutaran", "Playback"))
             SwitchRow("Autoplay", tr("Putar lagu mirip saat antrean habis", "Play similar songs when the queue ends"), settings.autoplay) { on ->
@@ -465,4 +401,109 @@ private fun LinkSettings() {
         dev.spooteer.ui.desktop.DkButton(tr("Tampilkan kode QR", "Show QR code"), { pairing = true }, icon = androidx.compose.material.icons.Icons.Default.QrCode2)
     }
     if (pairing) dev.spooteer.ui.desktop.PairDialog { pairing = false }
+}
+
+/** The way to the appearance page, with what is chosen now. */
+@Composable
+private fun AppearanceRow(settings: dev.spooteer.data.local.AppSettings, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.Palette, null, tint = Sp.Accent)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(tr("Tema dan palet warna", "Theme and colour palette"))
+            Text(appearanceSummary(settings), style = MaterialTheme.typography.bodySmall)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Sp.TextMuted)
+    }
+}
+
+/** "Tampilan": the theme (how light) and the palette (which colour) are chosen apart, then everything else about how Nocturne looks. */
+@Composable
+fun AppearanceScreen(nav: NavHostController) {
+    val context = LocalContext.current
+    val c = context.container
+    val local by c.store.state.collectAsStateWithLifecycle()
+    val settings = local.settings
+    Column(Modifier.fillMaxSize().smoothVerticalScroll().padding(bottom = 24.dp)) {
+        Column(Modifier.widthIn(max = 760.dp)) {
+            Row(Modifier.padding(start = 6.dp, top = 32.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Kembali", "Back")) }
+                Text(tr("Tampilan", "Appearance"), style = dev.spooteer.ui.desktop.display(38.sp), modifier = Modifier.padding(start = 4.dp))
+            }
+            fun change(f: (dev.spooteer.data.local.AppSettings) -> dev.spooteer.data.local.AppSettings) = c.store.update { s -> s.copy(settings = f(s.settings)) }
+            Text(tr("Tema", "Theme"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
+            ThemePicker(settings, ::change, Modifier.padding(horizontal = 12.dp))
+            Spacer(Modifier.height(8.dp))
+            Section(tr("Palet warna", "Colour palette"))
+            PalettePicker(settings, ::change, Modifier.padding(horizontal = 16.dp))
+
+            Section(tr("Latar dan pemutar", "Background and player"))
+            val hasBackground = settings.customBackground != 0L
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                val preview by CustomBackground.remember(settings.customBackground, lite = true)
+                Box(
+                    Modifier.size(width = 112.dp, height = 63.dp).clip(RoundedCornerShape(10.dp)).background(Sp.Card),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    preview?.let {
+                        androidx.compose.foundation.Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    } ?: Icon(Icons.Default.Image, null, tint = Sp.TextMuted)
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(tr("Latar belakang", "Background"))
+                    Text(tr("Gambar sendiri di belakang semua halaman", "Your own picture behind every page"), style = MaterialTheme.typography.bodySmall)
+                    Row {
+                        TextButton(onClick = {
+                            val file = pickImage(tr("Pilih gambar latar belakang", "Choose a background picture")) ?: return@TextButton
+                            c.appScope.launch {
+                                val ok = CustomBackground.saveFile(context, file)
+                                if (ok) c.store.update { s -> s.copy(settings = s.settings.copy(customBackground = System.currentTimeMillis())) }
+                                Toasts.show(if (ok) tr("Latar belakang dipasang", "Background set") else tr("Gambar tidak bisa dibuka", "Couldn't open that picture"))
+                            }
+                        }) { Text(if (hasBackground) tr("Ganti", "Change") else tr("Pilih gambar", "Choose picture"), color = Sp.Accent) }
+                        if (hasBackground) TextButton(onClick = {
+                            CustomBackground.clear(context)
+                            c.store.update { s -> s.copy(settings = s.settings.copy(customBackground = 0)) }
+                        }) { Text(tr("Hapus", "Remove"), color = Sp.TextDim) }
+                    }
+                }
+            }
+            if (hasBackground) {
+                var dim by remember(settings.backgroundDim) { mutableStateOf(settings.backgroundDim) }
+                Text(
+                    tr("Gelapkan gambar: ", "Darken picture: ") + "${(dim * 100).toInt()}%",
+                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, top = 6.dp),
+                )
+                Slider(
+                    value = dim, onValueChange = { dim = it }, valueRange = 0f..0.85f,
+                    onValueChangeFinished = { c.store.update { s -> s.copy(settings = s.settings.copy(backgroundDim = dim)) } },
+                    colors = SliderDefaults.colors(thumbColor = Sp.Accent, activeTrackColor = Sp.Accent),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            SwitchRow(
+                tr("Klik lirik untuk lompat", "Click lyrics to jump"),
+                tr("Klik satu baris lirik untuk memutar dari situ", "Click a lyric line to play from there"),
+                settings.tapLyricsToSeek,
+            ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(tapLyricsToSeek = on)) } }
+            Spacer(Modifier.height(8.dp))
+            SwitchRow(
+                tr("Tombol putar/jeda di cover", "Play/pause on the cover"),
+                tr("Di lirik layar penuh", "In full-screen lyrics"),
+                settings.lyricsCoverPlayPause,
+            ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(lyricsCoverPlayPause = on)) } }
+            Spacer(Modifier.height(8.dp))
+            SwitchRow(
+                tr("Mode ringan", "Lite mode"),
+                tr("Animasi lebih sedikit, untuk laptop yang kurang kuat", "Fewer animations, for slower laptops"),
+                c.isLiteMode(settings),
+            ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(liteMode = on)) } }
+        }
+    }
 }

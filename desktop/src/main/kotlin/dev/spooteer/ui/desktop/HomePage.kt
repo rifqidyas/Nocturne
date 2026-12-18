@@ -222,10 +222,10 @@ private fun ArtistHero(name: String, plays: Int, tracks: List<dev.spooteer.data.
     val a = artist
     val saved = a != null && c.store.state.collectAsStateWithLifecycle().value.saved.any { it.id == a.id }
     val shape = RoundedCornerShape(16.dp)
-    val ink = Color(0xFF0B1626)
+    val ink = Sp.shade(0xFF0B1626)
     Box(
         Modifier.fillMaxWidth().height(240.dp).clip(shape)
-            .background(Brush.linearGradient(listOf(Color(0xFF173E73), Color(0xFF0E2443), ink))),
+            .background(Brush.linearGradient(listOf(Sp.shade(0xFF173E73), Sp.shade(0xFF0E2443), ink))),
     ) {
         coil3.compose.AsyncImage(
             a?.artworkUrl ?: first.artworkUrl, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
@@ -234,7 +234,7 @@ private fun ArtistHero(name: String, plays: Int, tracks: List<dev.spooteer.data.
         // The photo fades into the ink behind the text, so the text always reads.
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0.38f to ink, 0.8f to ink.copy(alpha = 0f))))
         Column(Modifier.align(Alignment.BottomStart).padding(28.dp)) {
-            Text(tr("Paling sering kamu putar", "Your most played"), color = Color(0xFFA0E9FF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Text(tr("Paling sering kamu putar", "Your most played"), color = Sp.shade(0xFFA0E9FF), fontSize = 13.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(4.dp))
             Text(name, style = display(40.sp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val listeners = a?.subtitle?.removePrefix("Artist • ")?.removePrefix("Artis • ")?.takeIf { it.isNotBlank() }

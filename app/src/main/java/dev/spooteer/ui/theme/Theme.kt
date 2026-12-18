@@ -19,20 +19,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import kotlin.math.absoluteValue
 
-/** User choice in Settings: follow Android, or force light / dark. */
-enum class ThemeMode { SYSTEM, LIGHT, DARK }
+/** User choice in Settings: follow the device, or always light, dark or black and white. The colour itself is the palette's ([Palettes]). */
+enum class ThemeMode { SYSTEM, LIGHT, DARK, MONO }
 
 fun ThemeMode.title(): String = when (this) {
     ThemeMode.SYSTEM -> dev.spooteer.i18n.tr("Ikuti sistem", "System default")
     ThemeMode.LIGHT -> dev.spooteer.i18n.tr("Terang", "Light")
     ThemeMode.DARK -> dev.spooteer.i18n.tr("Gelap", "Dark")
+    ThemeMode.MONO -> dev.spooteer.i18n.tr("Monokrom", "Monochrome")
 }
 
 @Composable
 fun ThemeMode.isDark(): Boolean = when (this) {
     ThemeMode.SYSTEM -> isSystemInDarkTheme()
     ThemeMode.LIGHT -> false
-    ThemeMode.DARK -> true
+    ThemeMode.DARK, ThemeMode.MONO -> true
 }
 
 @Immutable
@@ -54,6 +55,11 @@ data class SpColors(
     val aqua: Color,
     /** Background gradient at the top of every screen (from one of the reference palettes). */
     val glow: List<Color>,
+    /** Main buttons on Windows: a soft gradient of two close shades, and the text on it. */
+    val primary: List<Color>,
+    val onPrimary: Color,
+    /** The palette, for colours only one screen uses ([Sp.shade]). */
+    val tone: Tone = Tone.Original,
 )
 
 /*
@@ -81,6 +87,8 @@ val DarkSpColors = SpColors(
     onAccent = Color(0xFF06223F),
     aqua = Color(0xFF8FD9F7),
     glow = listOf(Color(0xFF2C5EAD).copy(alpha = 0.24f), Color(0xFF1591DC).copy(alpha = 0.08f), Color.Transparent),
+    primary = listOf(Color(0xFF2C9CF0), Color(0xFF4BB8FA)),
+    onPrimary = Color(0xFF04182E),
 )
 
 val LightSpColors = SpColors(
@@ -98,7 +106,60 @@ val LightSpColors = SpColors(
     onAccent = Color(0xFFFFFFFF),
     aqua = Color(0xFF1591DC),
     glow = listOf(Color(0xFF9EDDFF).copy(alpha = 0.45f), Color(0xFFA6F6FF).copy(alpha = 0.22f), Color.Transparent),
+    primary = listOf(Color(0xFF2C9CF0), Color(0xFF4BB8FA)),
+    onPrimary = Color(0xFF04182E),
 )
+
+/** "Monokrom": black, greys and white. Only album covers and warnings keep their colour. */
+val MonoSpColors = SpColors(
+    isDark = true,
+    bg = Color(0xFF0E0E0E),
+    elevated = Color(0xFF161616),
+    card = Color(0xFF1E1E1E),
+    cardHigh = Color(0xFF2A2A2A),
+    accent = Color(0xFFF2F2F2),
+    accentDark = Color(0xFFBDBDBD),
+    text = Color(0xFFF5F5F5),
+    textDim = Color(0xFFB4B4B4),
+    textMuted = Color(0xFF9A9A9A),
+    divider = Color(0xFF292929),
+    onAccent = Color(0xFF111111),
+    aqua = Color(0xFFD6D6D6),
+    glow = listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.02f), Color.Transparent),
+    primary = listOf(Color(0xFFDCDCDC), Color(0xFFF5F5F5)),
+    onPrimary = Color(0xFF111111),
+    tone = Tone.Mono,
+)
+
+private fun Color.fade(by: Float) = copy(alpha = alpha * by)
+
+/**
+ * The light or dark theme in the colours of [tone]. Backgrounds and text keep how light they
+ * are and only take a hint of the hue; the accent gets a lightness that reads in each theme.
+ */
+fun spColors(dark: Boolean, tone: Tone): SpColors {
+    val base = if (dark) DarkSpColors else LightSpColors
+    return when (tone) {
+        Tone.Original -> base
+        Tone.Mono -> MonoSpColors
+        is Tone.Of -> {
+            val (hue, chroma) = tone.main
+            val bright = Oklch.color(tone.lightness, chroma, hue)
+            val ink = Oklch.color(0.22f, chroma.coerceAtMost(0.06f), hue)
+            base.copy(
+                bg = tone.shade(base.bg), elevated = tone.shade(base.elevated), card = tone.shade(base.card), cardHigh = tone.shade(base.cardHigh),
+                accent = if (dark) bright else Oklch.color(0.46f, chroma.coerceAtMost(0.15f), hue),
+                onAccent = if (dark) ink else Color.White,
+                accentDark = tone.shade(base.accentDark),
+                text = tone.shade(base.text), textDim = tone.shade(base.textDim), textMuted = tone.shade(base.textMuted),
+                divider = tone.shade(base.divider), aqua = tone.shade(base.aqua, second = true),
+                glow = listOf(tone.shade(base.glow[0]).fade(0.7f), tone.shade(base.glow[1], second = true).fade(0.7f), Color.Transparent),
+                primary = listOf(bright, Oklch.color((tone.lightness + 0.06f).coerceAtMost(0.94f), chroma, hue)), onPrimary = ink,
+                tone = tone,
+            )
+        }
+    }
+}
 
 val LocalSpColors = staticCompositionLocalOf { DarkSpColors }
 
@@ -123,14 +184,29 @@ object Sp {
     val Glow: List<Color> @Composable @ReadOnlyComposable get() = LocalSpColors.current.glow
 
     /**
-     * Tints for tiles and chips, picked per collection id: ocean blues and teals from the
-     * Nocturne palette only (no purple, pink or orange).
+     * One of Nocturne's own colours (0xAARRGGBB) in the chosen palette. Blues follow the
+     * palette; whites, greys and colours with a meaning (red, amber, green) stay.
+     */
+    @Composable @ReadOnlyComposable
+    fun shade(argb: Long, second: Boolean = false): Color = LocalSpColors.current.tone.shade(Color(argb), second)
+
+    /** Like [shade], for a surface with white text or icons on it. */
+    @Composable @ReadOnlyComposable
+    fun tile(argb: Long, second: Boolean = false): Color = LocalSpColors.current.tone.tile(Color(argb), second)
+
+    /**
+     * Tints for tiles and chips, picked per collection id: ocean blues and teals in Nocturne's
+     * own palette, the same steps around the chosen colour (or two) in the others.
      */
     private val tints = listOf(
         Color(0xFF0D47A1), Color(0xFF2C5EAD), Color(0xFF1591DC), Color(0xFF1E6F9F),
         Color(0xFF16808C), Color(0xFF3A4FB8), Color(0xFF2B7A78), Color(0xFF1A5C8A),
     )
-    fun tintFor(key: String): Color = tints[key.hashCode().absoluteValue % tints.size]
+    @Composable @ReadOnlyComposable
+    fun tintFor(key: String): Color {
+        val i = key.hashCode().absoluteValue % tints.size
+        return LocalSpColors.current.tone.tile(tints[i], second = i % 2 == 1)
+    }
 }
 
 // System sans-serif (Roboto on most phones): the phone's own voice, no font files to load.
@@ -177,26 +253,39 @@ private fun SpColorsProvider(colors: SpColors, content: @Composable () -> Unit) 
     }
 }
 
+/** The chosen palette's id, so the always-dark player uses the same colours. null in Monokrom. */
+private val LocalPalette = staticCompositionLocalOf<String?> { Palettes.DEFAULT }
+
 @Composable
-fun SpooteerTheme(mode: ThemeMode = ThemeMode.SYSTEM, dynamic: Boolean = false, content: @Composable () -> Unit) {
-    val dark = mode.isDark()
-    val base = if (dark) DarkSpColors else LightSpColors
-    val useDynamic = dynamic && dynamicColorsSupported()
-    val colors = if (useDynamic) rememberDynamicSpColors(base) else base
-    CompositionLocalProvider(LocalDynamicColors provides useDynamic) {
-        SpColorsProvider(colors, content)
+private fun colorsFor(dark: Boolean, palette: String?): SpColors {
+    if (palette == null) return MonoSpColors
+    if (palette == Palettes.WALLPAPER && dynamicColorsSupported()) return rememberDynamicSpColors(if (dark) DarkSpColors else LightSpColors)
+    return remember(dark, palette) { spColors(dark, Palettes.tone(palette)) }
+}
+
+/** [mode]: light, dark or black and white. [palette]: which colour ([Palettes]); Monokrom has none. */
+@Composable
+fun SpooteerTheme(mode: ThemeMode = ThemeMode.SYSTEM, palette: String = Palettes.DEFAULT, content: @Composable () -> Unit) {
+    val id = if (mode == ThemeMode.MONO) null else palette
+    CompositionLocalProvider(LocalPalette provides id) {
+        SpColorsProvider(colorsFor(mode.isDark(), id), content)
     }
 }
 
-/** Material You is on (so the forced-dark player follows the wallpaper too). */
-val LocalDynamicColors = staticCompositionLocalOf { false }
+/** The theme and palette from the settings, or the colour being tried on the wheel right now. */
+@Composable
+fun SpooteerTheme(settings: dev.spooteer.data.local.AppSettings, content: @Composable () -> Unit) =
+    SpooteerTheme(settings.mode, PalettePreview.id ?: settings.paletteId, content)
+
+val dev.spooteer.data.local.AppSettings.mode: ThemeMode
+    get() = runCatching { ThemeMode.valueOf(themeMode) }.getOrDefault(ThemeMode.SYSTEM)
+
+val dev.spooteer.data.local.AppSettings.paletteId: String
+    get() = if (dynamicColor && dynamicColorsSupported()) Palettes.WALLPAPER else palette
 
 /**
  * Now Playing and the mini player sit on dark artwork-tinted backgrounds, so
  * they always use light-on-dark colors (as in most streaming apps), even in light mode.
  */
 @Composable
-fun ForceDarkColors(content: @Composable () -> Unit) {
-    val colors = if (LocalDynamicColors.current) rememberDynamicSpColors(DarkSpColors) else DarkSpColors
-    SpColorsProvider(colors, content)
-}
+fun ForceDarkColors(content: @Composable () -> Unit) = SpColorsProvider(colorsFor(dark = true, LocalPalette.current), content)

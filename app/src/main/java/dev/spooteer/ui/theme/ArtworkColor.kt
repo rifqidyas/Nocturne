@@ -62,5 +62,5 @@ fun rememberArtworkColor(url: String?, fallback: Color): State<Color> {
     LaunchedEffect(url) {
         if (url != null && color == null) color = runCatching { ArtworkColors.load(context, url) }.getOrNull()
     }
-    return animateColorAsState(color ?: fallback, tween(700), label = "artColor")
+    return animateColorAsState(color?.let(LocalSpColors.current.tone::art) ?: fallback, tween(700), label = "artColor")
 }

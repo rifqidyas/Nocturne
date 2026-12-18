@@ -16,12 +16,20 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 
+/** [id]: what [AppSettings.palette] is when this one is chosen. */
+@Serializable
+data class SavedPalette(val name: String, val id: String)
+
 @Serializable
 data class AppSettings(
     val highQuality: Boolean = true,
     val streamCacheMb: Int = 256,
-    /** ThemeMode name: SYSTEM (follow Android), LIGHT or DARK. */
+    /** ThemeMode name: SYSTEM (follow Android), LIGHT, DARK or MONO. */
     val themeMode: String = "SYSTEM",
+    /** Colour palette, separate from the theme: an id from Palettes, or a colour from the wheel ("c:…"). */
+    val palette: String = "nocturne",
+    /** Colours from the wheel kept under a name. */
+    val savedPalettes: List<SavedPalette> = emptyList(),
     /** Add similar songs automatically when the queue runs out. */
     val autoplay: Boolean = true,
     /** Seconds the end of a song and the start of the next one overlap (0 = off, up to 10). */
@@ -32,7 +40,7 @@ data class AppSettings(
     val language: String = "SYSTEM",
     /** Lighter animations and image settings for slower phones (on by default for low-RAM phones). */
     val liteMode: Boolean? = null,
-    /** Material You: accent colours from the phone's wallpaper (Android 12+). */
+    /** Palette from the phone's wallpaper (Android 12+); used instead of [palette]. */
     val dynamicColor: Boolean = false,
     /** Full-screen lyrics hide the clock/battery bar. */
     val hideStatusBarInLyrics: Boolean = true,

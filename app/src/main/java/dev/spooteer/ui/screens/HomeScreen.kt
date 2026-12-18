@@ -97,10 +97,10 @@ val LocalBottomChromeHeight = androidx.compose.runtime.staticCompositionLocalOf<
 }
 
 /** "Lagu yang Disukai" everywhere: a soft gradient between two close ocean blues (white heart on it). */
-val LikedGradient = listOf(Color(0xFF2C5EAD), Color(0xFF2A86D6))
+val LikedGradient: List<Color> @Composable @androidx.compose.runtime.ReadOnlyComposable get() = listOf(Sp.tile(0xFF2C5EAD), Sp.tile(0xFF2A86D6, second = true))
 
 /** "Unduhan": deep ocean to a muted teal. */
-val DownloadsGradient = listOf(Color(0xFF0D47A1), Color(0xFF14708A))
+val DownloadsGradient: List<Color> @Composable @androidx.compose.runtime.ReadOnlyComposable get() = listOf(Sp.tile(0xFF0D47A1), Sp.tile(0xFF14708A, second = true))
 
 /** The first chip ("Untukmu" / "For you"): stored as "" so it survives a language switch. */
 private const val FOR_YOU = ""

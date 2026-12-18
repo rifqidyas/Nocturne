@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,7 @@ import dev.spooteer.ui.components.CoverArt
 import dev.spooteer.ui.components.LikeButton
 import dev.spooteer.ui.components.SmoothSeekBar
 import dev.spooteer.ui.components.rememberSmoothPosition
+import dev.spooteer.ui.theme.Sp
 
 /** Window sizes of the mini player: normal, and the smaller one ("Perkecil"). */
 object MiniPlayerSize {
@@ -50,8 +52,8 @@ object MiniPlayerSize {
     val Small = DpSize(420.dp, 128.dp)
 }
 
-private val MiniBg = Color(0xFF0F1E33)
-private val MiniDim = Color(0xFF9FB8D4)
+private val MiniBg: Color @Composable @ReadOnlyComposable get() = Sp.shade(0xFF0F1E33)
+private val MiniDim: Color @Composable @ReadOnlyComposable get() = Sp.shade(0xFF9FB8D4)
 
 /**
  * The small window: cover, song, seek bar and the basic controls. [small]: an even smaller
@@ -115,7 +117,7 @@ private fun SmallMiniPlayer(player: PlayerController, pinned: Boolean, onPin: ()
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(if (ui.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        if (ui.isPlaying) tr("Jeda", "Pause") else tr("Putar", "Play"), tint = Color(0xFF06101F), modifier = Modifier.size(20.dp))
+                        if (ui.isPlaying) tr("Jeda", "Pause") else tr("Putar", "Play"), tint = Sp.shade(0xFF06101F), modifier = Modifier.size(20.dp))
                 }
                 DkIconButton(Icons.Default.SkipNext, tr("Berikutnya", "Next"), player::next, tint = Color.White, size = 30.dp, iconSize = 20.dp)
                 Spacer(Modifier.width(8.dp))
@@ -136,7 +138,7 @@ private fun WindowButtons(pinned: Boolean, onPin: () -> Unit, onExpand: () -> Un
         onToggleSize, tint = MiniDim, size = size, iconSize = 16.dp)
     DkIconButton(if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
         if (pinned) tr("Selalu di atas: aktif", "Always on top: on") else tr("Selalu di atas", "Always on top"),
-        onPin, tint = if (pinned) Color(0xFF4BB8FA) else MiniDim, size = size, iconSize = 16.dp)
+        onPin, tint = if (pinned) Sp.shade(0xFF4BB8FA) else MiniDim, size = size, iconSize = 16.dp)
     DkIconButton(Icons.Default.OpenInFull, tr("Kembali ke jendela utama", "Back to the main window"), onExpand,
         tint = MiniDim, size = size, iconSize = 16.dp)
 }

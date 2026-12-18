@@ -102,7 +102,7 @@ fun DevicesButton(player: PlayerController, size: Dp = 32.dp, iconSize: Dp = 18.
         if (connected.isNotEmpty()) Box(Modifier.align(Alignment.TopEnd).offset((-5).dp, 5.dp).size(7.dp).clip(CircleShape).background(Sp.Accent))
         DropdownMenu(
             expanded = open, onDismissRequest = { open = false }, offset = DpOffset(0.dp, 6.dp),
-            containerColor = if (Sp.isDark) Color(0xFF141B25) else Color.White, shape = RoundedCornerShape(16.dp),
+            containerColor = if (Sp.isDark) Sp.shade(0xFF141B25) else Color.White, shape = RoundedCornerShape(16.dp),
         ) {
             Column(Modifier.width(320.dp).padding(horizontal = 6.dp)) {
                 Text(tr("Perangkat", "Devices"), color = Sp.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
@@ -192,7 +192,7 @@ fun PairDialog(onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         val shape = RoundedCornerShape(24.dp)
         Column(
-            Modifier.width(600.dp).clip(shape).background(if (Sp.isDark) Color(0xFF101A28) else Color.White)
+            Modifier.width(600.dp).clip(shape).background(if (Sp.isDark) Sp.shade(0xFF101A28) else Color.White)
                 .border(1.dp, Dk.Edge, shape).padding(28.dp),
         ) {
             Row(verticalAlignment = Alignment.Top) {

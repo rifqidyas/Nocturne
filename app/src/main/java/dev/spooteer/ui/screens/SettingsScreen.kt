@@ -1,5 +1,11 @@
 package dev.spooteer.ui.screens
 
+import dev.spooteer.ui.components.ThemePicker
+import dev.spooteer.ui.components.PalettePicker
+import dev.spooteer.ui.components.appearanceSummary
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.foundation.clickable
 import android.net.Uri
 import android.text.format.Formatter
 import android.widget.Toast
@@ -107,7 +113,7 @@ fun SettingsScreen(nav: NavHostController) {
                 subtitle = signedIn?.let { it.name ?: tr("Sudah masuk", "Signed in") } ?: tr("Belum masuk", "Not signed in"),
                 photo = signedIn?.photoUrl,
                 icon = Icons.Default.SmartDisplay,
-                colors = listOf(Color(0xFFB3261E), Color(0xFFD25550)),
+                colors = listOf(Sp.tile(0xFFB3261E), Sp.tile(0xFFD25550)),
                 action = if (signedIn != null) tr("Keluar", "Sign out") else "Login",
                 primary = signedIn == null,
                 modifier = Modifier.weight(1f),
@@ -125,7 +131,7 @@ fun SettingsScreen(nav: NavHostController) {
                 subtitle = if (imported > 0) tr("$imported playlist diimpor", "$imported playlists imported") else tr("Impor lewat link", "Import by link"),
                 photo = null,
                 icon = Icons.AutoMirrored.Filled.PlaylistAdd,
-                colors = listOf(Color(0xFF16808C), Color(0xFF3A9FD8)),
+                colors = listOf(Sp.tile(0xFF16808C), Sp.tile(0xFF3A9FD8)),
                 action = tr("Impor", "Import"),
                 primary = true,
                 modifier = Modifier.weight(1f),
@@ -146,113 +152,7 @@ fun SettingsScreen(nav: NavHostController) {
         }
 
         Section(tr("Tampilan", "Appearance"))
-        val currentMode = runCatching { ThemeMode.valueOf(settings.themeMode) }.getOrDefault(ThemeMode.SYSTEM)
-        ThemeMode.entries.forEach { mode ->
-            RadioRow(
-                selected = mode == currentMode,
-                title = mode.title(),
-            ) { c.store.update { s -> s.copy(settings = s.settings.copy(themeMode = mode.name)) } }
-        }
-        Spacer(Modifier.height(8.dp))
-        val dynamicSupported = android.os.Build.VERSION.SDK_INT >= 31
-        SwitchRow(
-            tr("Warna dinamis (Material You)", "Dynamic color (Material You)"),
-            if (dynamicSupported) tr("Warna aksen mengikuti wallpaper HP", "Accent colors follow your wallpaper")
-            else tr("Butuh Android 12 atau lebih baru", "Needs Android 12 or newer"),
-            settings.dynamicColor && dynamicSupported,
-            enabled = dynamicSupported,
-        ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(dynamicColor = on)) } }
-
-        // Your own background picture behind every tab and Search.
-        Spacer(Modifier.height(12.dp))
-        val pickBackground = androidx.activity.compose.rememberLauncherForActivityResult(
-            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
-        ) { uri ->
-            if (uri != null) c.appScope.launch {
-                val ok = dev.spooteer.ui.theme.CustomBackground.save(context, uri)
-                if (ok) c.store.update { s -> s.copy(settings = s.settings.copy(customBackground = System.currentTimeMillis())) }
-                Toast.makeText(
-                    context,
-                    if (ok) tr("Latar belakang dipasang", "Background set") else tr("Gambar tidak bisa dibuka", "Couldn't open that picture"),
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-        }
-        val hasBackground = settings.customBackground != 0L
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            val preview by dev.spooteer.ui.theme.CustomBackground.remember(settings.customBackground, lite = true)
-            Box(
-                Modifier.size(width = 44.dp, height = 98.dp).clip(RoundedCornerShape(10.dp)).background(Sp.Card),
-                contentAlignment = Alignment.Center,
-            ) {
-                preview?.let {
-                    androidx.compose.foundation.Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } ?: Icon(Icons.Default.Image, null, tint = Sp.TextMuted)
-            }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(tr("Latar belakang", "Background"))
-                Text(tr("Gambar sendiri di semua tab, 1080×2400", "Your own picture behind every tab, 1080×2400"), style = MaterialTheme.typography.bodySmall)
-                Row {
-                    TextButton(onClick = {
-                        pickBackground.launch(
-                            androidx.activity.result.PickVisualMediaRequest(
-                                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
-                            ),
-                        )
-                    }) { Text(if (hasBackground) tr("Ganti", "Change") else tr("Pilih gambar", "Choose picture"), color = Sp.Accent) }
-                    if (hasBackground) TextButton(onClick = {
-                        dev.spooteer.ui.theme.CustomBackground.clear(context)
-                        c.store.update { s -> s.copy(settings = s.settings.copy(customBackground = 0)) }
-                    }) { Text(tr("Hapus", "Remove"), color = Sp.TextDim) }
-                }
-            }
-        }
-        if (hasBackground) {
-            // How dark (light theme: how pale) the picture is behind the text.
-            var dim by remember(settings.backgroundDim) { mutableStateOf(settings.backgroundDim) }
-            Text(
-                tr("Gelapkan gambar: ", "Darken picture: ") + "${(dim * 100).toInt()}%",
-                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, top = 6.dp),
-            )
-            androidx.compose.material3.Slider(
-                value = dim, onValueChange = { dim = it }, valueRange = 0f..0.85f,
-                onValueChangeFinished = { c.store.update { s -> s.copy(settings = s.settings.copy(backgroundDim = dim)) } },
-                colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Sp.Accent, activeTrackColor = Sp.Accent),
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-        }
-
-        Spacer(Modifier.height(8.dp))
-        SwitchRow(
-            tr("Geser mini player", "Swipe the mini player"),
-            tr("Geser kiri/kanan untuk ganti lagu", "Swipe left/right to change song"),
-            settings.miniPlayerSwipe,
-        ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(miniPlayerSwipe = on)) } }
-        Spacer(Modifier.height(8.dp))
-        SwitchRow(
-            tr("Ketuk lirik untuk lompat", "Tap lyrics to jump"),
-            tr("Ketuk satu baris lirik untuk memutar dari situ", "Tap a lyric line to play from there"),
-            settings.tapLyricsToSeek,
-        ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(tapLyricsToSeek = on)) } }
-        Spacer(Modifier.height(8.dp))
-        SwitchRow(
-            tr("Tombol putar/jeda di cover", "Play/pause on the cover"),
-            tr("Di lirik layar penuh", "In full-screen lyrics"),
-            settings.lyricsCoverPlayPause,
-        ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(lyricsCoverPlayPause = on)) } }
-        Spacer(Modifier.height(8.dp))
-        SwitchRow(
-            tr("Sembunyikan status bar", "Hide the status bar"),
-            tr("Saat lirik layar penuh", "In full-screen lyrics"),
-            settings.hideStatusBarInLyrics,
-        ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(hideStatusBarInLyrics = on)) } }
-        Spacer(Modifier.height(8.dp))
-        SwitchRow(
-            tr("Mode ringan", "Lite mode"),
-            tr("Untuk HP yang kurang kuat", "For slower phones"),
-            c.isLiteMode(settings),
-        ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(liteMode = on)) } }
+        AppearanceRow(settings) { nav.navigate("appearance") }
 
         Section(tr("Pemutaran", "Playback"))
         SwitchRow("Autoplay", tr("Putar lagu mirip saat antrean habis", "Play similar songs when the queue ends"), settings.autoplay) { on ->
@@ -432,5 +332,134 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, enabled
             Text(subtitle, style = MaterialTheme.typography.bodySmall)
         }
         Switch(checked, onChange, enabled = enabled, colors = SwitchDefaults.colors(checkedTrackColor = Sp.Accent, checkedThumbColor = Sp.OnAccent))
+    }
+}
+
+/** The way to the appearance page, with what is chosen now. */
+@Composable
+private fun AppearanceRow(settings: dev.spooteer.data.local.AppSettings, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Default.Palette, null, tint = Sp.Accent)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(tr("Tema dan palet warna", "Theme and colour palette"))
+            Text(appearanceSummary(settings), style = MaterialTheme.typography.bodySmall)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Sp.TextMuted)
+    }
+}
+
+/** "Tampilan": the theme (how light) and the palette (which colour) are chosen apart, then everything else about how Nocturne looks. */
+@Composable
+fun AppearanceScreen(nav: NavHostController) {
+    val context = LocalContext.current
+    val c = context.container
+    val local by c.store.state.collectAsStateWithLifecycle()
+    val settings = local.settings
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).statusBarsPadding().padding(bottom = BottomChromePadding)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Kembali", "Back")) }
+            Text(tr("Tampilan", "Appearance"), style = MaterialTheme.typography.titleLarge)
+        }
+        fun change(f: (dev.spooteer.data.local.AppSettings) -> dev.spooteer.data.local.AppSettings) = c.store.update { s -> s.copy(settings = f(s.settings)) }
+        Text(tr("Tema", "Theme"), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp))
+        ThemePicker(settings, ::change, Modifier.padding(horizontal = 12.dp))
+        Spacer(Modifier.height(8.dp))
+        Section(tr("Palet warna", "Colour palette"))
+        PalettePicker(settings, ::change, Modifier.padding(horizontal = 16.dp))
+
+        // Your own background picture behind every tab and Search.
+        Section(tr("Latar dan pemutar", "Background and player"))
+        val pickBackground = androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+        ) { uri ->
+            if (uri != null) c.appScope.launch {
+                val ok = dev.spooteer.ui.theme.CustomBackground.save(context, uri)
+                if (ok) c.store.update { s -> s.copy(settings = s.settings.copy(customBackground = System.currentTimeMillis())) }
+                Toast.makeText(
+                    context,
+                    if (ok) tr("Latar belakang dipasang", "Background set") else tr("Gambar tidak bisa dibuka", "Couldn't open that picture"),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+        val hasBackground = settings.customBackground != 0L
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            val preview by dev.spooteer.ui.theme.CustomBackground.remember(settings.customBackground, lite = true)
+            Box(
+                Modifier.size(width = 44.dp, height = 98.dp).clip(RoundedCornerShape(10.dp)).background(Sp.Card),
+                contentAlignment = Alignment.Center,
+            ) {
+                preview?.let {
+                    androidx.compose.foundation.Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                } ?: Icon(Icons.Default.Image, null, tint = Sp.TextMuted)
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(tr("Latar belakang", "Background"))
+                Text(tr("Gambar sendiri di semua tab, 1080×2400", "Your own picture behind every tab, 1080×2400"), style = MaterialTheme.typography.bodySmall)
+                Row {
+                    TextButton(onClick = {
+                        pickBackground.launch(
+                            androidx.activity.result.PickVisualMediaRequest(
+                                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
+                            ),
+                        )
+                    }) { Text(if (hasBackground) tr("Ganti", "Change") else tr("Pilih gambar", "Choose picture"), color = Sp.Accent) }
+                    if (hasBackground) TextButton(onClick = {
+                        dev.spooteer.ui.theme.CustomBackground.clear(context)
+                        c.store.update { s -> s.copy(settings = s.settings.copy(customBackground = 0)) }
+                    }) { Text(tr("Hapus", "Remove"), color = Sp.TextDim) }
+                }
+            }
+        }
+        if (hasBackground) {
+            // How dark (light theme: how pale) the picture is behind the text.
+            var dim by remember(settings.backgroundDim) { mutableStateOf(settings.backgroundDim) }
+            Text(
+                tr("Gelapkan gambar: ", "Darken picture: ") + "${(dim * 100).toInt()}%",
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, top = 6.dp),
+            )
+            androidx.compose.material3.Slider(
+                value = dim, onValueChange = { dim = it }, valueRange = 0f..0.85f,
+                onValueChangeFinished = { c.store.update { s -> s.copy(settings = s.settings.copy(backgroundDim = dim)) } },
+                colors = androidx.compose.material3.SliderDefaults.colors(thumbColor = Sp.Accent, activeTrackColor = Sp.Accent),
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+
+        Spacer(Modifier.height(8.dp))
+        SwitchRow(
+            tr("Geser mini player", "Swipe the mini player"),
+            tr("Geser kiri/kanan untuk ganti lagu", "Swipe left/right to change song"),
+            settings.miniPlayerSwipe,
+        ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(miniPlayerSwipe = on)) } }
+        Spacer(Modifier.height(8.dp))
+        SwitchRow(
+            tr("Ketuk lirik untuk lompat", "Tap lyrics to jump"),
+            tr("Ketuk satu baris lirik untuk memutar dari situ", "Tap a lyric line to play from there"),
+            settings.tapLyricsToSeek,
+        ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(tapLyricsToSeek = on)) } }
+        Spacer(Modifier.height(8.dp))
+        SwitchRow(
+            tr("Tombol putar/jeda di cover", "Play/pause on the cover"),
+            tr("Di lirik layar penuh", "In full-screen lyrics"),
+            settings.lyricsCoverPlayPause,
+        ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(lyricsCoverPlayPause = on)) } }
+        Spacer(Modifier.height(8.dp))
+        SwitchRow(
+            tr("Sembunyikan status bar", "Hide the status bar"),
+            tr("Saat lirik layar penuh", "In full-screen lyrics"),
+            settings.hideStatusBarInLyrics,
+        ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(hideStatusBarInLyrics = on)) } }
+        Spacer(Modifier.height(8.dp))
+        SwitchRow(
+            tr("Mode ringan", "Lite mode"),
+            tr("Untuk HP yang kurang kuat", "For slower phones"),
+            c.isLiteMode(settings),
+        ) { on -> c.store.update { s -> s.copy(settings = s.settings.copy(liteMode = on)) } }
     }
 }

@@ -97,7 +97,7 @@ fun Segmented(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modi
                 contentAlignment = Alignment.Center,
             ) {
                 Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    color = when { on && light -> Color(0xFF06101F); on -> Sp.Text; light -> Color(0xFFB8CCE2); else -> Dk.Muted })
+                    color = when { on && light -> Sp.shade(0xFF06101F); on -> Sp.Text; light -> Sp.shade(0xFFB8CCE2); else -> Dk.Muted })
             }
         }
     }
@@ -112,9 +112,9 @@ fun SeekRow(player: PlayerController, playing: Boolean, modifier: Modifier = Mod
     val inactive = if (onDark) Color.White.copy(alpha = 0.16f) else Dk.Soft
     val elapsed = formatTime(preview ?: pos.positionMs.value)
     val total = formatTime(pos.durationMs.value)
-    val timeColor = if (onDark) Color(0xFF8FB2D6) else Dk.Muted
+    val timeColor = if (onDark) Sp.shade(0xFF8FB2D6) else Dk.Muted
     if (inline) Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(elapsed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (onDark) Color(0xFFA0E9FF) else Sp.Accent,
+        Text(elapsed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (onDark) Sp.shade(0xFFA0E9FF) else Sp.Accent,
             textAlign = TextAlign.End, modifier = Modifier.width(40.dp).padding(end = 8.dp))
         SmoothSeekBar(pos.positionMs, pos.durationMs.value, activeColor, inactive, { player.seekTo(it) }, { preview = it }, Modifier.weight(1f))
         Text(total, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = timeColor, modifier = Modifier.width(40.dp).padding(start = 8.dp))
@@ -132,7 +132,7 @@ fun SeekRow(player: PlayerController, playing: Boolean, modifier: Modifier = Mod
 @Composable
 fun Controls(ui: PlayerUi, player: PlayerController, big: Boolean, modifier: Modifier = Modifier, onDark: Boolean = false) {
     val fg = if (onDark) Color.White else Sp.Text
-    val dim = if (onDark) Color(0xFFB8CCE2) else Dk.Dim
+    val dim = if (onDark) Sp.shade(0xFFB8CCE2) else Dk.Dim
     val playSize: Dp = if (big) 72.dp else 58.dp
     Row(modifier.fillMaxWidth(), horizontalArrangement = if (big) Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally) else Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically) {
@@ -144,7 +144,7 @@ fun Controls(ui: PlayerUi, player: PlayerController, big: Boolean, modifier: Mod
                 .clickable(onClick = player::togglePlay).handCursor(),
             contentAlignment = Alignment.Center,
         ) {
-            val iconTint = if (onDark) Color(0xFF06101F) else Dk.OnPrimary
+            val iconTint = if (onDark) Sp.shade(0xFF06101F) else Dk.OnPrimary
             if (ui.isBuffering) CircularProgressIndicator(Modifier.size(24.dp), color = iconTint, strokeWidth = 2.dp)
             else Icon(if (ui.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                 if (ui.isPlaying) tr("Jeda", "Pause") else tr("Putar", "Play"), tint = iconTint, modifier = Modifier.size(if (big) 34.dp else 28.dp))
@@ -162,7 +162,7 @@ fun Controls(ui: PlayerUi, player: PlayerController, big: Boolean, modifier: Mod
 fun VolumeRow(player: PlayerController, modifier: Modifier = Modifier, onDark: Boolean = false, width: Dp? = null) {
     val volume by player.volume.collectAsStateWithLifecycle()
     var last by remember { mutableStateOf(1f) }
-    val tint = if (onDark) Color(0xFFB8CCE2) else Dk.Dim
+    val tint = if (onDark) Sp.shade(0xFFB8CCE2) else Dk.Dim
     Row(modifier.then(if (width == null) Modifier.fillMaxWidth() else Modifier), verticalAlignment = Alignment.CenterVertically) {
         DkIconButton(
             if (volume > 0f) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff, tr("Volume", "Volume"),
@@ -198,8 +198,8 @@ fun LyricsView(track: Track, player: PlayerController, small: Boolean, modifier:
         return
     }
     val bright = if (small) Sp.Text else Color.White
-    val pastC = if (small) Dk.Muted.copy(alpha = 0.6f) else Color(0xFFB8CCE2).copy(alpha = 0.4f)
-    val nextC = if (small) Dk.Muted else Color(0xFFB8CCE2).copy(alpha = 0.6f)
+    val pastC = if (small) Dk.Muted.copy(alpha = 0.6f) else Sp.shade(0xFFB8CCE2).copy(alpha = 0.4f)
+    val nextC = if (small) Dk.Muted else Sp.shade(0xFFB8CCE2).copy(alpha = 0.6f)
     val listState = rememberLazyListState()
     if (l.isSynced) {
         val pos by player.position.collectAsStateWithLifecycle()
@@ -255,7 +255,7 @@ fun QueueView(ui: PlayerUi, player: PlayerController, modifier: Modifier = Modif
     }
     val mine = order.items.filterNot(auto)
     val recommended = order.items.filter(auto)
-    val head = if (onDark) Color(0xFF8FB2D6) else Dk.Muted
+    val head = if (onDark) Sp.shade(0xFF8FB2D6) else Dk.Muted
     SmoothLazyColumn(modifier, state = listState) {
         fun section(key: String, title: String, entries: List<QueueEntry>, top: Dp) {
             if (entries.isEmpty()) return
@@ -281,7 +281,7 @@ fun QueueView(ui: PlayerUi, player: PlayerController, modifier: Modifier = Modif
 private fun QueueItem(t: Track, onDark: Boolean, dragging: Boolean, onClick: () -> Unit, onRemove: () -> Unit, handle: @Composable () -> Unit) {
     Row(
         Modifier.fillMaxWidth()
-            .then(if (dragging) Modifier.clip(RoundedCornerShape(12.dp)).background(if (onDark) Color(0xFF1B3350) else Sp.CardHigh) else Modifier)
+            .then(if (dragging) Modifier.clip(RoundedCornerShape(12.dp)).background(if (onDark) Sp.shade(0xFF1B3350) else Sp.CardHigh) else Modifier)
             .hoverBg(RoundedCornerShape(12.dp), if (onDark) Color.White.copy(alpha = 0.05f) else null)
             .clickable(onClick = onClick).padding(6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -291,9 +291,9 @@ private fun QueueItem(t: Track, onDark: Boolean, dragging: Boolean, onClick: () 
         Column(Modifier.weight(1f)) {
             Text(t.title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = if (onDark) Color.White else Sp.Text)
-            Text(t.artistLine, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (onDark) Color(0xFF8FB2D6) else Dk.Muted)
+            Text(t.artistLine, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (onDark) Sp.shade(0xFF8FB2D6) else Dk.Muted)
         }
-        if (t.durationMs > 0) Text(formatTime(t.durationMs), fontSize = 12.sp, color = if (onDark) Color(0xFF8FB2D6) else Dk.Muted)
+        if (t.durationMs > 0) Text(formatTime(t.durationMs), fontSize = 12.sp, color = if (onDark) Sp.shade(0xFF8FB2D6) else Dk.Muted)
         DkIconButton(Icons.Default.Close, tr("Hapus dari antrean", "Remove from queue"), onRemove, size = 28.dp, iconSize = 14.dp)
         handle()
     }

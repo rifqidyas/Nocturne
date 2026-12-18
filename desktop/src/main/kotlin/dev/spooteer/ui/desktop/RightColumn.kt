@@ -246,7 +246,7 @@ private fun LyricsCard(track: Track, player: PlayerController, onOpen: () -> Uni
     val lyrics by produceState<Lyrics?>(null, track.id) { value = runCatching { c.lyrics.lyrics(track) }.getOrNull() }
     val tint by rememberArtworkColor(track.artworkUrl, Sp.Accent)
     // Night ink with a third of the cover's colour: the song colours the panel, quietly.
-    val bg = androidx.compose.ui.graphics.lerp(Color(0xFF141821), tint, 0.32f)
+    val bg = androidx.compose.ui.graphics.lerp(Sp.shade(0xFF141821), tint, 0.32f)
     val shape = RoundedCornerShape(16.dp)
     Column(
         Modifier.fillMaxWidth().height(height).clip(shape).background(bg).border(1.dp, Color.White.copy(alpha = 0.12f), shape)

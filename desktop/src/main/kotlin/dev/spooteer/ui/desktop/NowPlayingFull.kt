@@ -53,6 +53,7 @@ import dev.spooteer.playback.PlayerUi
 import dev.spooteer.ui.components.CoverArt
 import dev.spooteer.ui.components.LikeButton
 import dev.spooteer.ui.screens.openArtistOf
+import dev.spooteer.ui.theme.Sp
 
 /**
  * Full window "Sedang diputar": big lyrics in the middle (or the queue), the song and
@@ -74,9 +75,9 @@ fun NowPlayingFull(
     val settings = c.store.state.collectAsStateWithLifecycle().value.settings
     var tab by remember(startTab) { mutableIntStateOf(startTab) }
     // The song's main colour (read only while drawing, so a new song fades without recomposing).
-    val art = rememberArtworkColor(track.artworkUrl, Color(0xFF102641))
+    val art = rememberArtworkColor(track.artworkUrl, Sp.shade(0xFF102641))
     Box(
-        Modifier.fillMaxSize().background(Color(0xFF0A1220))
+        Modifier.fillMaxSize().background(Sp.shade(0xFF0A1220))
             // Clicks on empty space don't fall through to the page underneath.
             .clickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) {},
     ) {
@@ -100,12 +101,12 @@ fun NowPlayingFull(
         })
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            DkIconButton(Icons.Default.KeyboardArrowDown, tr("Tutup (Esc)", "Close (Esc)"), onClose, tint = Color(0xFFB8CCE2), size = 42.dp, iconSize = 24.dp)
+            DkIconButton(Icons.Default.KeyboardArrowDown, tr("Tutup (Esc)", "Close (Esc)"), onClose, tint = Sp.shade(0xFFB8CCE2), size = 42.dp, iconSize = 24.dp)
             Text(
-                tr("Sedang diputar", "Now playing"), color = Color(0xFF8FB2D6), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                tr("Sedang diputar", "Now playing"), color = Sp.shade(0xFF8FB2D6), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f),
             )
-            DkIconButton(Icons.Default.PictureInPictureAlt, tr("Mini player", "Mini player"), onMiniPlayer, tint = Color(0xFFB8CCE2), size = 42.dp)
+            DkIconButton(Icons.Default.PictureInPictureAlt, tr("Mini player", "Mini player"), onMiniPlayer, tint = Sp.shade(0xFFB8CCE2), size = 42.dp)
         }
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Segmented(listOf(tr("Lirik", "Lyrics"), tr("Antrean", "Queue")), tab, { tab = it }, light = true)
@@ -123,7 +124,7 @@ fun NowPlayingFull(
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f, fill = false)) {
                         Text(track.title, style = display(24.sp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(track.artistLine, color = Color(0xFF8FB2D6), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        Text(track.artistLine, color = Sp.shade(0xFF8FB2D6), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.clickable { onClose(); openArtistOf(context, track, onOpen) }.handCursor())
                     }
                     LikeButton(track)
@@ -133,9 +134,9 @@ fun NowPlayingFull(
                     val on = settings.romanizeLyrics
                     Text(
                         tr("Romanisasi", "Romanization"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                        color = if (on) Color(0xFF06101F) else Color(0xFFB8CCE2),
+                        color = if (on) Sp.shade(0xFF06101F) else Sp.shade(0xFFB8CCE2),
                         modifier = Modifier.clip(RoundedCornerShape(10.dp))
-                            .background(if (on) Color(0xFFA0E9FF) else Color.White.copy(alpha = 0.07f))
+                            .background(if (on) Sp.shade(0xFFA0E9FF) else Color.White.copy(alpha = 0.07f))
                             .clickable { c.store.update { s -> s.copy(settings = s.settings.copy(romanizeLyrics = !on)) } }.handCursor()
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                     )

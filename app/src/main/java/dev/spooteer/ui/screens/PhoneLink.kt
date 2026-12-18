@@ -287,9 +287,10 @@ fun RemoteMiniPlayer(peer: LinkPeer, onOpen: () -> Unit, modifier: Modifier = Mo
     val track = s.track ?: return
     val pos = rememberPeerPosition(peer)
     fun send(cmd: String) { link.select(peer.id); link.command(peer.id, cmd) }
+    val pill = listOf(Sp.shade(0xFF12263D), Sp.shade(0xFF1A1D23))
     Row(
         modifier.fillMaxWidth().height(66.dp).shadow(8.dp, CircleShape).clip(CircleShape)
-            .drawBehind { drawRect(Brush.horizontalGradient(listOf(Color(0xFF12263D), Color(0xFF1A1D23)))) }
+            .drawBehind { drawRect(Brush.horizontalGradient(pill)) }
             .clickable(onClick = onOpen).padding(start = 7.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -334,7 +335,7 @@ fun RemotePlayerSheet(peer: LinkPeer, onDismiss: () -> Unit) {
     var preview by remember { mutableStateOf<Long?>(null) }
     val pos = rememberPeerPosition(peer)
     fun send(cmd: String, value: Long = 0) { link.select(peer.id); link.command(peer.id, cmd, value) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = Color(0xFF0D1522), contentColor = Color.White) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = Sp.shade(0xFF0D1522), contentColor = Color.White) {
         Column(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -372,9 +373,9 @@ fun RemotePlayerSheet(peer: LinkPeer, onDismiss: () -> Unit) {
                 }
                 IconButton(onClick = { send("prev") }, modifier = Modifier.size(56.dp)) { Icon(Icons.Default.SkipPrevious, tr("Sebelumnya", "Previous"), modifier = Modifier.size(32.dp)) }
                 Box(Modifier.size(70.dp).clip(CircleShape).background(Color.White).clickable { send("toggle") }, contentAlignment = Alignment.Center) {
-                    if (s?.buffering == true) CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.5.dp, color = Color(0xFF06101F))
+                    if (s?.buffering == true) CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.5.dp, color = Sp.shade(0xFF06101F))
                     else Icon(if (s?.playing == true) Icons.Default.Pause else Icons.Default.PlayArrow, tr("Putar/Jeda", "Play/Pause"),
-                        tint = Color(0xFF06101F), modifier = Modifier.size(36.dp))
+                        tint = Sp.shade(0xFF06101F), modifier = Modifier.size(36.dp))
                 }
                 IconButton(onClick = { send("next") }, modifier = Modifier.size(56.dp)) { Icon(Icons.Default.SkipNext, tr("Berikutnya", "Next"), modifier = Modifier.size(32.dp)) }
                 IconButton(onClick = { send("repeat") }) {
@@ -503,7 +504,7 @@ fun LinkScanScreen(nav: NavHostController) {
         // Bottom: where to find the code, or why this code doesn't work.
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(16.dp)
-                .clip(RoundedCornerShape(20.dp)).background(Color(0xE6101A28)).padding(18.dp),
+                .clip(RoundedCornerShape(20.dp)).background(Sp.shade(0xE6101A28)).padding(18.dp),
         ) {
             AnimatedVisibility(wrong, enter = fadeIn(tween(150)), exit = fadeOut(tween(200))) {
                 Text(tr("Ini bukan kode dari Nocturne. Pakai kode di layar laptop.", "That's not a Nocturne code. Use the one on your laptop screen."),

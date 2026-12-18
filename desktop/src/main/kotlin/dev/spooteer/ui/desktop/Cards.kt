@@ -62,6 +62,7 @@ fun RefArt(ref: CollectionRef, size: Dp?, modifier: Modifier = Modifier, radius:
 }
 
 /** Behind a cover (and while it loads): a soft gradient of the collection's blue tint. */
+@Composable
 fun tintBrush(id: String): Brush = Sp.tintFor(id).let { Brush.linearGradient(listOf(it, it.copy(alpha = 0.75f))) }
 
 /** Grid / row card: cover with title and subtitle under it. */
@@ -74,9 +75,9 @@ fun RefCard(ref: CollectionRef, onClick: () -> Unit, modifier: Modifier = Modifi
         Box {
             RefArt(ref, null)
             if (badge != null) Text(
-                badge, color = Color(0xFFA0E9FF), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                badge, color = Sp.shade(0xFFA0E9FF), fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xBF04182E)).padding(horizontal = 8.dp, vertical = 3.dp),
+                    .background(Sp.shade(0xBF04182E)).padding(horizontal = 8.dp, vertical = 3.dp),
             )
         }
         Column {
@@ -107,7 +108,7 @@ fun TallCard(ref: CollectionRef, onClick: () -> Unit, modifier: Modifier = Modif
         modifier.width(184.dp).height(244.dp).clip(RoundedCornerShape(16.dp)).background(tintBrush(ref.id)).clickable(onClick = onClick).handCursor(),
     ) {
         if (ref.artworkUrl != null) AsyncImage(ref.artworkUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color(0xE6050A12))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Sp.shade(0xE6050A12))))
         Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
             Text(ref.title, style = display(20.sp), color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (ref.subtitle.isNotBlank()) Text(ref.subtitle, color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp,

@@ -368,7 +368,7 @@ private fun LazyListScope.allResults(
             CoverArt(top.artworkUrl, 124.dp, shape = CircleShape)
             Spacer(Modifier.width(26.dp))
             Column(Modifier.weight(1f)) {
-                Text(tr("Paling cocok · Artis", "Top result · Artist"), color = if (Sp.isDark) Color(0xFFA0E9FF) else Sp.AccentDark, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(tr("Paling cocok · Artis", "Top result · Artist"), color = if (Sp.isDark) Sp.shade(0xFFA0E9FF) else Sp.AccentDark, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Text(top.title, style = display(38.sp), color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (top.subtitle.isNotBlank()) Text(top.subtitle, color = Dk.Dim, fontSize = 13.sp, maxLines = 1)
                 Spacer(Modifier.height(12.dp))

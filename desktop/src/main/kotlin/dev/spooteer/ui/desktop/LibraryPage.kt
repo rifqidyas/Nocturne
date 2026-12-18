@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,11 +58,12 @@ import dev.spooteer.ui.screens.LikedRef
 import dev.spooteer.ui.screens.PlaylistNameDialog
 import dev.spooteer.ui.theme.Sp
 
-enum class Shelf(val id: String, val en: String, val dot: Color) {
-    ALL("Semua", "All", Color(0xFFF2F6FB)), PLAYLIST("Playlist", "Playlists", Color(0xFF4BB8FA)),
-    ALBUM("Album", "Albums", Color(0xFFC98A2E)), ARTIST("Artis", "Artists", Color(0xFF5BE3A1)),
-    OFFLINE("Tersedia offline", "Available offline", Color(0xFFA0E9FF));
+enum class Shelf(val id: String, val en: String, private val color: Long) {
+    ALL("Semua", "All", 0xFFF2F6FB), PLAYLIST("Playlist", "Playlists", 0xFF4BB8FA),
+    ALBUM("Album", "Albums", 0xFFC98A2E), ARTIST("Artis", "Artists", 0xFF5BE3A1),
+    OFFLINE("Tersedia offline", "Available offline", 0xFFA0E9FF);
     val label get() = tr(id, en)
+    val dot: Color @Composable @ReadOnlyComposable get() = Sp.shade(color)
 }
 
 /** Which shelf the library shows; the sidebar's Pustaka links set it. */

@@ -329,6 +329,7 @@ fun SpooteerRoot(player: PlayerController) {
             composable("together") { dev.spooteer.ui.screens.ListenTogetherScreen(player, nav) }
             composable("link-scan") { dev.spooteer.ui.screens.LinkScanScreen(nav) }
             composable("settings") { SettingsScreen(nav) }
+            composable("appearance") { dev.spooteer.ui.screens.AppearanceScreen(nav) }
             composable("import") { ImportScreen(nav) }
             composable(
                 "ytm-login?email={email}",
@@ -390,6 +391,8 @@ fun SpooteerRoot(player: PlayerController) {
         // Registered before Now Playing, so Now Playing's own back handlers (full-screen lyrics) win.
         BackHandler(enabled = nowPlayingOpen) { setOpen(false) }
         if ((sheetVisible || prewarm) && ui.track != null) {
+            // The mini player's colour (dark end of its gradient): what the pill looks like at first.
+            val pillColor = Sp.shade(0xFF1A1D23)
             Box(
                 Modifier.fillMaxSize()
                     .graphicsLayer {
@@ -411,7 +414,7 @@ fun SpooteerRoot(player: PlayerController) {
                         if (sheet.value >= 1f) return@drawWithContent
                         // At first the pill looks like the mini player, then the player fades in over it.
                         val open = 1f - sheet.value
-                        if (open < 1f) drawRect(MiniPlayerColor.copy(alpha = (open / 0.12f).coerceIn(0f, 1f)))
+                        if (open < 1f) drawRect(pillColor.copy(alpha = (open / 0.12f).coerceIn(0f, 1f)))
                         drawContent()
                     }
                     // Open player: taps on its empty areas must not reach the screen underneath.
@@ -567,9 +570,6 @@ private fun BottomBar(nav: NavHostController) {
 }
 
 // ---- Full player growing out of the mini player -------------------------------------------
-
-/** The mini player's colour (dark end of its gradient): what the pill looks like at first. */
-private val MiniPlayerColor = Color(0xFF1A1D23)
 
 private fun lerpFloat(a: Float, b: Float, t: Float) = a + (b - a) * t
 

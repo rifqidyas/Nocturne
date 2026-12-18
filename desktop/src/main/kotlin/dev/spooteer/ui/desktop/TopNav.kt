@@ -147,7 +147,7 @@ private fun Modifier.titleBarDrag(bar: WindowDecorations.CustomTitleBar?): Modif
 
 @Composable
 private fun NavArrow(icon: ImageVector, description: String, enabled: Boolean, onClick: () -> Unit) {
-    val onPicture = if (Sp.isDark) Color.White else Color(0xFF0D1B2E)
+    val onPicture = if (Sp.isDark) Color.White else Sp.shade(0xFF0D1B2E)
     Box(
         Modifier.size(28.dp).clip(CircleShape).background(onPicture.copy(alpha = 0.1f))
             .then(if (enabled) Modifier.clickable(onClick = onClick).handCursor() else Modifier),

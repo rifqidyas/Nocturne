@@ -155,11 +155,12 @@ fun MiniPlayer(ui: PlayerUi, player: PlayerController, onOpen: () -> Unit, modif
         translationX = slide.value
         alpha = 1f - (kotlin.math.abs(slide.value) / widthPx).coerceIn(0f, 1f) * 0.8f
     }
+    val pillEnd = Sp.shade(0xFF1A1D23)
     // Pill-shaped mini player: round artwork wrapped in a progress ring, then prev / play / next.
     Row(
         modifier.fillMaxWidth().height(66.dp).shadow(8.dp, CircleShape).clip(CircleShape)
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .drawBehind { drawRect(Brush.horizontalGradient(listOf(lerpDark(tint.value), Color(0xFF1A1D23)))) }
+            .drawBehind { drawRect(Brush.horizontalGradient(listOf(lerpDark(tint.value), pillEnd))) }
             .then(
                 if (swipeOn) Modifier.draggable(hDrag, Orientation.Horizontal, onDragStopped = { v -> release(v) })
                 else Modifier,
