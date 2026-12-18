@@ -70,7 +70,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -106,6 +105,12 @@ import dev.spooteer.download.DlState
 import dev.spooteer.playback.PlayerController
 import dev.spooteer.playback.PlayerUi
 import dev.spooteer.ui.components.CoverArt
+import dev.spooteer.ui.components.QueueSong
+import dev.spooteer.ui.components.SwipeCovers
+import dev.spooteer.ui.components.SwipeSongs
+import dev.spooteer.ui.components.SwipeTitles
+import dev.spooteer.ui.components.rememberSongSwipe
+import dev.spooteer.ui.components.songSwipe
 import dev.spooteer.ui.components.formatTime
 import dev.spooteer.ui.theme.Sp
 import dev.spooteer.i18n.tr
@@ -115,12 +120,7 @@ import dev.spooteer.ui.components.rememberSmoothPosition
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.draw.drawBehind
 import kotlinx.coroutines.launch
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.ui.layout.onSizeChanged
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -131,59 +131,36 @@ fun MiniPlayer(ui: PlayerUi, player: PlayerController, onOpen: () -> Unit, modif
     // Colour of the playing song's cover; read only while drawing, so a colour change
     // animates without recomposing the mini player every frame.
     val tint = rememberArtworkColor(track.artworkUrl, Sp.tintFor(track.album ?: track.id))
-    // Swipe left = next song, right = previous: cover and title follow the finger, slide out,
-    // and the new song slides in from the other side (offset read only while drawing).
+    // Swipe left = next song, right = previous: that song's cover and title come along with the finger.
     val swipeOn by remember(c) {
         c.store.state.map { it.settings.miniPlayerSwipe }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(c.store.state.value.settings.miniPlayerSwipe)
-    val scope = rememberCoroutineScope()
-    val slide = remember { Animatable(0f) }
-    var widthPx by remember { mutableFloatStateOf(1f) }
-    val hDrag = rememberDraggableState { d -> scope.launch { slide.snapTo(slide.value + d) } }
-    fun release(velocity: Float) = scope.launch {
-        val goNext = slide.value < -widthPx * 0.28f || velocity < -1400f
-        val goPrev = slide.value > widthPx * 0.28f || velocity > 1400f
-        if (goNext || goPrev) {
-            val out = if (goNext) -widthPx else widthPx
-            slide.animateTo(out, tween(150, easing = FastOutLinearInEasing), initialVelocity = velocity)
-            if (goNext) player.next() else player.previous()
-            slide.snapTo(-out * 0.45f)
-        }
-        slide.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 420f))
-    }
-    val slideLayer = Modifier.graphicsLayer {
-        translationX = slide.value
-        alpha = 1f - (kotlin.math.abs(slide.value) / widthPx).coerceIn(0f, 1f) * 0.8f
-    }
+    val songs = SwipeSongs(QueueSong(track, ui.queueIndex), ui.previousSong, ui.nextSong)
+    val swipe = rememberSongSwipe(songs)
     val pillEnd = Sp.shade(0xFF1A1D23)
     // Pill-shaped mini player: round artwork wrapped in a progress ring, then prev / play / next.
     Row(
         modifier.fillMaxWidth().height(66.dp).shadow(8.dp, CircleShape).clip(CircleShape)
-            .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .drawBehind { drawRect(Brush.horizontalGradient(listOf(lerpDark(tint.value), pillEnd))) }
-            .then(
-                if (swipeOn) Modifier.draggable(hDrag, Orientation.Horizontal, onDragStopped = { v -> release(v) })
-                else Modifier,
-            )
+            .songSwipe(swipe, enabled = swipeOn) { next -> if (next) player.next() else player.previousSong() }
             .clickable(onClick = onOpen)
             .padding(start = 7.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(slideLayer, contentAlignment = Alignment.Center) {
+        Box(contentAlignment = Alignment.Center) {
             // The ring glides with the music (drawn every frame, nothing recomposed).
             // A small, slow ring: ~8 updates a second look continuous and keep the GPU mostly idle.
             val pos = rememberSmoothPosition(player, ui.isPlaying, active = true, lite = c.isLiteMode(), minFrameMs = 125)
             CircularProgressIndicator(
-                progress = { pos.fraction() }, modifier = Modifier.size(54.dp), strokeWidth = 3.dp,
+                // Empties as another song moves in: that one starts at the beginning.
+                progress = { pos.fraction() * (1f - kotlin.math.abs(swipe.offset).coerceAtMost(1f)) },
+                modifier = Modifier.size(54.dp), strokeWidth = 3.dp,
                 color = Sp.Aqua, trackColor = Color.White.copy(alpha = 0.15f), gapSize = 0.dp,
             )
-            CoverArt(track.artworkUrl, 44.dp, shape = CircleShape)
+            SwipeCovers(swipe, songs, 44.dp)
         }
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f).then(slideLayer)) {
-            Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-            Text(track.artistLine, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-        }
+        SwipeTitles(swipe, songs, Modifier.weight(1f))
         IconButton(onClick = player::previous) { Icon(Icons.Default.SkipPrevious, tr("Sebelumnya", "Previous")) }
         Box(
             Modifier.size(46.dp).clip(CircleShape).background(Sp.Accent).clickable(onClick = player::togglePlay),

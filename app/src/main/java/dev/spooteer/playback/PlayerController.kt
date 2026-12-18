@@ -13,6 +13,7 @@ import dev.spooteer.data.model.Track
 import dev.spooteer.playback.QueueItems.asVideo
 import dev.spooteer.playback.QueueItems.isAuto
 import dev.spooteer.playback.QueueItems.isUserQueued
+import dev.spooteer.ui.components.QueueSong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,6 +31,9 @@ data class PlayerUi(
     val queueIndex: Int = 0,
     /** Queue places after the current song, in the order they will play (shuffle included). */
     val upcoming: List<Int> = emptyList(),
+    /** What "previous" and "next" lead to (shuffle and repeat included); null = nothing there. */
+    val previousSong: QueueSong? = null,
+    val nextSong: QueueSong? = null,
     val error: String? = null,
     /** Current item is playing as a music video (video + audio). */
     val showingVideo: Boolean = false,
@@ -116,6 +120,8 @@ class PlayerController(private val context: Context) {
             queueAuto = auto,
             queueIndex = mc.currentMediaItemIndex,
             upcoming = upcoming,
+            previousSong = mc.songAt(mc.previousMediaItemIndex),
+            nextSong = mc.songAt(mc.nextMediaItemIndex),
             error = mc.playerError?.let {
                 // No signal (driving, tunnel): the service keeps the song and resumes it by itself.
                 if (!PlaybackRecovery.isOnline(context)) dev.spooteer.i18n.tr("Menunggu sinyal internet… lagu dilanjutkan otomatis", "Waiting for internet… the song will continue by itself")
@@ -127,6 +133,9 @@ class PlayerController(private val context: Context) {
         if (next != old) _ui.value = next
         tick()
     }
+
+    private fun MediaController.songAt(index: Int): QueueSong? =
+        if (index !in 0 until mediaItemCount) null else c.findTrack(getMediaItemAt(index).mediaId)?.let { QueueSong(it, index) }
 
     /**
      * [asVideo]: true when started from a "Video" list, so official videos play
@@ -261,7 +270,10 @@ class PlayerController(private val context: Context) {
     /** Exact position right now (the [position] flow only ticks while the UI shows progress). */
     fun currentPositionMs(): Long = controller?.currentPosition ?: _position.value.positionMs
     fun next() = withController { it.seekToNext() }
+    /** The button: back to the start of the song first, then to the song before it. */
     fun previous() = withController { it.seekToPrevious() }
+    /** Swiping shows the song before this one, so it always goes there. */
+    fun previousSong() = withController { it.seekToPreviousMediaItem() }
     fun seekTo(ms: Long) = withController { it.seekTo(ms); _position.value = _position.value.copy(positionMs = ms) }
     fun skipToIndex(i: Int) = withController { it.seekTo(i, 0) }
     fun toggleShuffle() = withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }

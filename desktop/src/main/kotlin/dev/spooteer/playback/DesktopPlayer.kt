@@ -10,6 +10,7 @@ import dev.spooteer.container
 import dev.spooteer.data.local.PropertiesFile
 import dev.spooteer.data.model.Track
 import dev.spooteer.i18n.tr
+import dev.spooteer.ui.components.QueueSong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -34,6 +35,9 @@ data class PlayerUi(
     val queueIndex: Int = 0,
     /** Queue places after the current song, in the order they will play. */
     val upcoming: List<Int> = emptyList(),
+    /** What "previous" and "next" lead to (repeat included); null = nothing there. */
+    val previousSong: QueueSong? = null,
+    val nextSong: QueueSong? = null,
     val error: String? = null,
     /** Music videos play as audio on Windows. */
     val showingVideo: Boolean = false,
@@ -115,9 +119,13 @@ class PlayerController(context: Context) {
             queueAuto = items.map { it.auto },
             queueIndex = index,
             upcoming = (index + 1 until items.size).toList(),
+            previousSong = songAt(index - 1),
+            nextSong = songAt(if (index + 1 == items.size && repeatMode == Player.REPEAT_MODE_ALL) 0 else index + 1),
             error = error,
         )
     }
+
+    private fun songAt(i: Int): QueueSong? = items.getOrNull(i)?.let { QueueSong(it.track, i) }
 
     // ---- Queue -------------------------------------------------------------------------
 
@@ -313,6 +321,13 @@ class PlayerController(context: Context) {
     fun previous() {
         if (items.isEmpty()) return
         if (currentPositionMs() > 3000 || index == 0) { seekTo(0); return }
+        index--
+        startCurrent(0)
+    }
+
+    /** Straight to the song before this one (a swipe, which shows that song). */
+    fun previousSong() {
+        if (index !in 1..items.lastIndex) return
         index--
         startCurrent(0)
     }
