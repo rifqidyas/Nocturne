@@ -1,5 +1,8 @@
 package dev.spooteer.playback
 
+import dev.spooteer.data.log.LogArea
+import dev.spooteer.data.log.logName
+import dev.spooteer.data.log.AppLog
 import android.content.Context
 import androidx.media3.common.Player
 import dev.spooteer.container
@@ -443,6 +446,7 @@ class PlayerController(context: Context) {
         val network = chain.any { it is java.net.UnknownHostException || it is java.net.ConnectException || it is java.net.SocketTimeoutException || it is java.net.NoRouteToHostException }
         val notOnYouTube = chain.any { it is NotOnYouTubeMusic }
         if (network && playWhenReady) {
+            AppLog.warn(LogArea.PLAYBACK, tr("Menunggu internet untuk ", "Waiting for internet to play ") + track.logName, e)
             error = tr("Menunggu sinyal internet… lagu dilanjutkan otomatis", "Waiting for internet… the song will continue by itself")
             publish()
             val resumeAt = _position.value.positionMs
@@ -460,10 +464,12 @@ class PlayerController(context: Context) {
         failuresInRow++
         if (!notOnYouTube) c.store.forgetMatch(track.id)
         if (failuresInRow < 3 && index + 1 < items.size && playWhenReady) {
+            AppLog.error(LogArea.PLAYBACK, tr("Lagu dilewati: ", "Song skipped: ") + track.logName, e)
             publish()
             index++
             startCurrent(0)
         } else {
+            AppLog.error(LogArea.PLAYBACK, tr("Lagu gagal diputar: ", "Song couldn't play: ") + track.logName, e)
             playWhenReady = false
             publish()
         }

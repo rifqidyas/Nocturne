@@ -182,6 +182,9 @@ fun SettingsScreen(nav: NavHostController) {
                 }
             }
 
+            Section(tr("Bantuan", "Help"))
+            dev.spooteer.ui.components.LogRow(dev.spooteer.data.log.AppLog.book) { nav.navigate("log") }
+
             Section(tr("Tentang", "About"))
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))) {
@@ -248,6 +251,34 @@ private fun pickImage(title: String): File? {
     dialog.isVisible = true
     val name = dialog.file ?: return null
     return File(dialog.directory, name)
+}
+
+/** "Simpan ke file": Windows' own "Save" dialog. */
+private fun saveLog(book: dev.spooteer.data.log.LogBook) {
+    val dialog = FileDialog(null as Frame?, tr("Simpan log", "Save the log"), FileDialog.SAVE)
+    dialog.file = "nocturne-log.txt"
+    dialog.isVisible = true
+    val name = dialog.file ?: return
+    val about = "Nocturne ${BuildConfig.VERSION_NAME}, ${System.getProperty("os.name")} ${System.getProperty("os.version")}"
+    val ok = runCatching { File(dialog.directory, if (name.contains('.')) name else "$name.txt").writeText(book.asText(about)) }.isSuccess
+    Toasts.show(if (ok) tr("Log disimpan", "Log saved") else tr("Log tidak bisa disimpan di folder itu", "Couldn't save the log in that folder"))
+}
+
+/** "Log aktivitas dan error": to see what went wrong, and to share it when asking for help. */
+@Composable
+fun LogScreen(nav: NavHostController) {
+    val book = dev.spooteer.data.log.AppLog.book ?: return
+    dev.spooteer.ui.components.LogPage(
+        book, tr("Simpan ke file", "Save to a file"), { saveLog(book) },
+        header = {
+            Row(Modifier.padding(start = 6.dp, top = 32.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Kembali", "Back")) }
+                Text(tr("Log aktivitas", "Activity log"), style = dev.spooteer.ui.desktop.display(38.sp), modifier = Modifier.padding(start = 4.dp))
+            }
+        },
+    ) { content ->
+        dev.spooteer.ui.desktop.SmoothLazyColumn(Modifier.fillMaxSize().widthIn(max = 760.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp), content = content)
+    }
 }
 
 private fun formatSize(bytes: Long): String = when {

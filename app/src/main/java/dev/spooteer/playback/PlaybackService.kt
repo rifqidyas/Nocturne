@@ -1,5 +1,6 @@
 package dev.spooteer.playback
 
+import dev.spooteer.i18n.tr
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
@@ -28,6 +29,9 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.spooteer.AppContainer
 import dev.spooteer.MainActivity
+import dev.spooteer.data.log.AppLog
+import dev.spooteer.data.log.LogArea
+import dev.spooteer.data.log.logName
 import dev.spooteer.R
 import dev.spooteer.container
 import dev.spooteer.data.model.Track
@@ -167,7 +171,15 @@ class PlaybackService : MediaSessionService() {
             val next = player.currentTimeline.getNextWindowIndex(index, Player.REPEAT_MODE_OFF, player.shuffleModeEnabled)
             c.resolver.invalidate(item.mediaId) // the stream URL may have expired either way
             val notOnYouTube = generateSequence(error.cause) { it.cause }.take(12).any { it is NotOnYouTubeMusic }
-            when (recovery.onError(item.mediaId, network, hasNext = next != C.INDEX_UNSET, notOnYouTube = notOnYouTube)) {
+            val action = recovery.onError(item.mediaId, network, hasNext = next != C.INDEX_UNSET, notOnYouTube = notOnYouTube)
+            val name = c.findTrack(item.mediaId)?.logName ?: item.mediaId
+            when (action) {
+                PlaybackRecovery.Action.RETRY -> AppLog.warn(LogArea.PLAYBACK, tr("Lagu dicoba lagi: ", "Trying the song again: ") + name, error)
+                PlaybackRecovery.Action.WAIT_FOR_NETWORK -> AppLog.warn(LogArea.PLAYBACK, tr("Menunggu internet untuk ", "Waiting for internet to play ") + name, error)
+                PlaybackRecovery.Action.SKIP -> AppLog.error(LogArea.PLAYBACK, tr("Lagu dilewati: ", "Song skipped: ") + name, error)
+                PlaybackRecovery.Action.STOP -> AppLog.error(LogArea.PLAYBACK, tr("Lagu gagal diputar: ", "Song couldn't play: ") + name, error)
+            }
+            when (action) {
                 PlaybackRecovery.Action.RETRY -> {
                     if (index != player.currentMediaItemIndex) player.seekTo(index, 0)
                     player.prepare()

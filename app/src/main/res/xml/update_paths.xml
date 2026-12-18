@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only the update download folder is shared (with Android's package installer). -->
+<!-- Shared: the update download folder (with Android's package installer) and a log the user shares. -->
 <paths>
     <cache-path name="updates" path="updates/" />
+    <cache-path name="log" path="shared-log/" />
 </paths>

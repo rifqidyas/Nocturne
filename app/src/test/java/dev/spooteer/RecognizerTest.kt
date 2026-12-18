@@ -84,7 +84,7 @@ class RecognizerTest {
 
     /** Sound at [speed] times real time; [questions] gets what was asked: seconds heard. */
     private class Mic(val sound: ShortArray, val failAfter: Int = Int.MAX_VALUE) {
-        var at = 0
+        @Volatile var at = 0
         fun read(buf: ShortArray): Int {
             Thread.sleep(1)
             if (at >= failAfter) return -3
@@ -109,7 +109,8 @@ class RecognizerTest {
 
     @Test fun keepsListeningWhileAnAnswerIsOnItsWay() {
         // Slow network: the next question holds everything heard meanwhile.
-        val (asked, r) = hear(Mic(tones(5))) { n, _ -> if (n == 1) kotlinx.coroutines.delay(150); if (n == 2) song else null }
+        val mic = Mic(tones(5))
+        val (asked, r) = hear(mic) { n, _ -> if (n == 1) while (mic.at < 8 * 16000) kotlinx.coroutines.delay(5); if (n == 2) song else null }
         assertEquals(SongHearing.Result.Found(song), r.getOrThrow())
         assertTrue("$asked", asked[1] > 7.2)
     }

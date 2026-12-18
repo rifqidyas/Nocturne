@@ -1,5 +1,9 @@
 package dev.spooteer.download
 
+import dev.spooteer.i18n.tr
+import dev.spooteer.data.log.LogArea
+import dev.spooteer.data.log.logName
+import dev.spooteer.data.log.AppLog
 import dev.spooteer.AppContainer
 import dev.spooteer.data.local.replaceFile
 import dev.spooteer.data.model.Track
@@ -81,7 +85,8 @@ class DownloadCenter(private val c: AppContainer) {
                     }
                     keys[t.id] = key
                     saveIndex()
-                }.isSuccess
+                }.onFailure { AppLog.error(LogArea.DOWNLOAD, tr("Gagal diunduh: ", "Download failed: ") + t.logName, it) }.isSuccess
+                if (ok) AppLog.info(LogArea.DOWNLOAD, tr("Selesai diunduh: ", "Downloaded: ") + t.logName)
                 _progress.update { it - t.id }
                 // Removed meanwhile ("Hapus unduhan"): leave no state behind.
                 if (isActive) _states.update { it + (t.id to if (ok) DlState.DONE else DlState.FAILED) }

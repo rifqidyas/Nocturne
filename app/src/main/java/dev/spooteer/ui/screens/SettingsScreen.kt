@@ -186,6 +186,9 @@ fun SettingsScreen(nav: NavHostController) {
             }) { Text(tr("Bersihkan cache", "Clear cache")) }
         }
 
+        Section(tr("Bantuan", "Help"))
+        dev.spooteer.ui.components.LogRow(dev.spooteer.data.log.AppLog.book) { nav.navigate("log") }
+
         Section(tr("Tentang", "About"))
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             // The app icon itself (same layers as the launcher icon).
@@ -349,6 +352,24 @@ private fun AppearanceRow(settings: dev.spooteer.data.local.AppSettings, onClick
             Text(appearanceSummary(settings), style = MaterialTheme.typography.bodySmall)
         }
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Sp.TextMuted)
+    }
+}
+
+/** "Log aktivitas dan error": to see what went wrong, and to share it when asking for help. */
+@Composable
+fun LogScreen(nav: NavHostController) {
+    val context = LocalContext.current
+    val book = dev.spooteer.data.log.AppLog.book ?: return
+    dev.spooteer.ui.components.LogPage(
+        book, tr("Bagikan", "Share"), { shareLog(context, book) },
+        header = {
+            Row(Modifier.statusBarsPadding(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, tr("Kembali", "Back")) }
+                Text(tr("Log aktivitas", "Activity log"), style = MaterialTheme.typography.titleLarge)
+            }
+        },
+    ) { content ->
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = BottomChromePadding), content = content)
     }
 }
 

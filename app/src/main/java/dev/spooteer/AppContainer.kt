@@ -36,6 +36,7 @@ class AppContainer(private val context: Context) {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            .addInterceptor(dev.spooteer.data.log.LogRequests)
             .build()
     }
 

@@ -285,6 +285,7 @@ fun DesktopRoot(player: PlayerController, desktopNav: DesktopNav) {
                                 composable("downloads") { DownloadsPage(player, nav) }
                                 composable("import") { ImportPage(nav) }
                                 composable("settings") { Page { SettingsScreen(nav) } }
+                                composable("log") { Page { dev.spooteer.ui.screens.LogScreen(nav) } }
                                 composable("appearance") { Page { dev.spooteer.ui.screens.AppearanceScreen(nav) } }
                                 composable(
                                     "collection/{ref}",

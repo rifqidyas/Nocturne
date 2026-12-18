@@ -1,6 +1,7 @@
 package dev.spooteer.data.local
 
 import android.content.Context
+import dev.spooteer.data.log.logName
 import dev.spooteer.data.model.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -379,14 +380,17 @@ class LocalStore(context: Context) {
     // ---- Play history: kept 2 days -----------------------------------------------------
 
     /** Records a play; the same song played again within a minute isn't listed twice. */
-    fun addHistory(track: Track, now: Long = System.currentTimeMillis()) = update { s ->
-        val recent = s.playHistory.firstOrNull()
-        val repeat = recent != null && recent.track.id == track.id && now - recent.playedAt < 60_000
-        val list = if (repeat) s.playHistory else listOf(HistoryEntry(track, now)) + s.playHistory
-        s.copy(
-            playHistory = list.filter { now - it.playedAt < HISTORY_KEEP_MS }.take(500),
-            plays = if (repeat || track.video) s.plays else countPlay(s.plays, track, now),
-        )
+    fun addHistory(track: Track, now: Long = System.currentTimeMillis()) {
+        dev.spooteer.data.log.AppLog.info(dev.spooteer.data.log.LogArea.PLAYBACK, dev.spooteer.i18n.tr("Memutar ", "Playing ") + track.logName)
+        update { s ->
+            val recent = s.playHistory.firstOrNull()
+            val repeat = recent != null && recent.track.id == track.id && now - recent.playedAt < 60_000
+            val list = if (repeat) s.playHistory else listOf(HistoryEntry(track, now)) + s.playHistory
+            s.copy(
+                playHistory = list.filter { now - it.playedAt < HISTORY_KEEP_MS }.take(500),
+                plays = if (repeat || track.video) s.plays else countPlay(s.plays, track, now),
+            )
+        }
     }
 
     // ---- Downloads grouped by playlist ----------------------------------------------------

@@ -1,5 +1,7 @@
 package dev.spooteer.data.spotify
 
+import dev.spooteer.data.log.LogArea
+import dev.spooteer.data.log.AppLog
 import dev.spooteer.data.local.LocalStore
 import dev.spooteer.data.model.LocalPlaylist
 import dev.spooteer.data.model.Track
@@ -34,8 +36,9 @@ class SpotifyLinkImporter(private val http: OkHttpClient, private val store: Loc
     data class Link(val type: String, val id: String)
 
     suspend fun import(link: String): LocalPlaylist = withContext(Dispatchers.IO) {
-        val playlist = fetch(link)
+        val playlist = logged { fetch(link) }
         store.saveSpotify(playlist)
+        AppLog.info(LogArea.IMPORT, tr("Playlist Spotify diimpor: ${playlist.name}, ${playlist.tracks.size} lagu", "Spotify playlist imported: ${playlist.name}, ${playlist.tracks.size} songs"))
         playlist
     }
 
@@ -47,7 +50,12 @@ class SpotifyLinkImporter(private val http: OkHttpClient, private val store: Loc
         val link = linkOf(playlistId) ?: return@withContext null
         val last = store.state.value.spotify[playlistId]
         if (last != null && now - last.checkedAt in 0 until SpotifySync.CHECK_EVERY_MS) return@withContext null
-        store.followSpotify(fetch(link), now)
+        store.followSpotify(logged { fetch(link) }, now)
+    }
+
+    private inline fun <T> logged(f: () -> T): T = try { f() } catch (e: Exception) {
+        AppLog.error(LogArea.IMPORT, tr("Playlist Spotify gagal dibaca", "Couldn't read the Spotify playlist"), e)
+        throw e
     }
 
     private fun fetch(link: String): LocalPlaylist {

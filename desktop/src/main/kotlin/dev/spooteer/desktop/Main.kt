@@ -42,6 +42,10 @@ import dev.spooteer.ui.theme.ThemeMode
 import dev.spooteer.ui.theme.isDark
 import dev.spooteer.ui.theme.mode
 import dev.spooteer.ui.theme.paletteId
+import dev.spooteer.i18n.tr
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import okio.Path.Companion.toOkioPath
 import java.awt.Dimension
 import kotlin.system.exitProcess
@@ -55,6 +59,9 @@ fun main() {
         javax.swing.JOptionPane.showMessageDialog(null, "Nocturne sudah terbuka.\nNocturne is already open.", "Nocturne", javax.swing.JOptionPane.INFORMATION_MESSAGE)
         exitProcess(0)
     }
+    val log = dev.spooteer.data.log.AppLog
+    log.open(AppDirs.files.resolve("log"))
+    log.catchCrashes { tr("Nocturne tertutup karena error", "Nocturne closed because of an error") }
     AudioEngine.startRuntime()
     val context = Context(AppDirs.files, AppDirs.cache)
     val container = AppContainer(context)
@@ -77,6 +84,8 @@ fun main() {
             container.youtubeMusic
             container.audio
         }
+        log.info(dev.spooteer.data.log.LogArea.APP, tr("Nocturne dibuka, versi ", "Nocturne opened, version ") + dev.spooteer.BuildConfig.VERSION_NAME)
+        runCatching { dev.spooteer.data.log.LogWatch.start(container, CoroutineScope(SupervisorJob() + Dispatchers.IO)) }
         runCatching { container.downloads.recheckSpotifyDownloads() }
         // Nocturne account: playlists and liked songs stay in sync with the phone while open.
         runCatching { container.sync.start(); container.sync.setForeground(true) }

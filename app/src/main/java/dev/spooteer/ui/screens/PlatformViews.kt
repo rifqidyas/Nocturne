@@ -65,3 +65,15 @@ fun Modifier.textEntry(): Modifier = this
 fun shareText(context: Context, text: String) {
     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
 }
+
+/** "Bagikan log": as a text file through Android's share sheet. */
+fun shareLog(context: Context, book: dev.spooteer.data.log.LogBook) {
+    val about = "Nocturne ${dev.spooteer.BuildConfig.VERSION_NAME}, Android ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"
+    runCatching {
+        val file = context.cacheDir.resolve("shared-log").apply { mkdirs() }.resolve("nocturne-log.txt").apply { writeText(book.asText(about)) }
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = android.content.ClipData.newRawUri("nocturne-log.txt", uri)
+        context.startActivity(Intent.createChooser(send, null))
+    }.onFailure { android.widget.Toast.makeText(context, dev.spooteer.i18n.tr("Log tidak bisa dibagikan", "Couldn't share the log"), android.widget.Toast.LENGTH_SHORT).show() }
+}

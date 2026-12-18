@@ -1,5 +1,9 @@
 package dev.spooteer.data.match
 
+import dev.spooteer.i18n.tr
+import dev.spooteer.data.log.LogArea
+import dev.spooteer.data.log.logName
+import dev.spooteer.data.log.AppLog
 import dev.spooteer.data.local.LocalStore
 import dev.spooteer.data.model.Track
 import dev.spooteer.data.ytmusic.SearchFilter
@@ -86,6 +90,7 @@ class TrackMatcher(
         val best = findBest(t) ?: earlier(t)
         if (best == null) {
             store.markUnavailable(t.id)
+            AppLog.warn(LogArea.IMPORT, tr("Tidak ditemukan di YouTube Music: ", "Not found on YouTube Music: ") + t.logName)
             return null
         }
         val videoId = best.candidate.id.removePrefix(Track.YT)

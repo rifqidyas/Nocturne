@@ -22,3 +22,7 @@
 # Credential Manager ("Lanjutkan dengan Google"): the Play Services provider is found by reflection.
 -if class androidx.credentials.CredentialManager
 -keep class androidx.credentials.playservices.** { *; }
+
+# The log's crash reports keep line numbers (read with the release's mapping.txt).
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile

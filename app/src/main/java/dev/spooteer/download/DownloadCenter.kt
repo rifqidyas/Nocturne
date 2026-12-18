@@ -1,5 +1,9 @@
 package dev.spooteer.download
 
+import dev.spooteer.i18n.tr
+import dev.spooteer.data.log.LogArea
+import dev.spooteer.data.log.logName
+import dev.spooteer.data.log.AppLog
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -78,7 +82,12 @@ class DownloadCenter(
                 val id = download.request.id
                 download.request.customCacheKey?.let { keys[id] = it }
                 _states.update { it + (id to download.state.toDl()) }
-                if (download.state == Download.STATE_FAILED) c.resolver.invalidate(id)
+                val name = c.findTrack(id)?.logName ?: id
+                if (download.state == Download.STATE_COMPLETED) AppLog.info(LogArea.DOWNLOAD, tr("Selesai diunduh: ", "Downloaded: ") + name)
+                if (download.state == Download.STATE_FAILED) {
+                    AppLog.error(LogArea.DOWNLOAD, tr("Gagal diunduh: ", "Download failed: ") + name, finalException)
+                    c.resolver.invalidate(id)
+                }
             }
 
             override fun onDownloadRemoved(dm: DownloadManager, download: Download) {
@@ -117,6 +126,7 @@ class DownloadCenter(
         c.appScope.launch {
             val videoId = c.store.verifiedMatch(t.id) ?: runCatching { c.trackMatcher.match(t) }.getOrNull()
             if (videoId == null) {
+                AppLog.error(LogArea.DOWNLOAD, tr("Gagal diunduh, lagu tidak ditemukan di YouTube Music: ", "Download failed, not found on YouTube Music: ") + t.logName)
                 _states.update { it + (t.id to DlState.FAILED) }
                 return@launch
             }

@@ -1,5 +1,7 @@
 package dev.spooteer.ui.screens
 
+import dev.spooteer.data.log.LogArea
+import dev.spooteer.data.log.AppLog
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -108,7 +110,13 @@ fun RecognizeScreen(player: PlayerController, nav: NavHostController) {
         state = Listen.Listening
         job?.cancel()
         job = scope.launch {
-            val result = runCatching { MicListener(c.recognizer).listen { heard = it } }.fold(
+            val result = runCatching { MicListener(c.recognizer).listen { heard = it } }.onSuccess { r ->
+                when (r) {
+                    is SongHearing.Result.Found -> AppLog.info(LogArea.RECOGNIZE, tr("Lagu dikenali: ", "Song recognized: ") + r.song.title)
+                    SongHearing.Result.NotFound -> AppLog.info(LogArea.RECOGNIZE, tr("Lagu tidak dikenali", "Song not recognized"))
+                    SongHearing.Result.Silent -> AppLog.warn(LogArea.RECOGNIZE, tr("Mikrofon tidak mendengar suara", "The microphone heard nothing"))
+                }
+            }.onFailure { AppLog.error(LogArea.RECOGNIZE, tr("Kenali musik gagal", "Recognizing failed"), it) }.fold(
                 onSuccess = { r ->
                     when (r) {
                         is SongHearing.Result.Found -> { c.store.addRecognized(r.song); Listen.Found(r.song) }

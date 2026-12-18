@@ -330,6 +330,7 @@ fun SpooteerRoot(player: PlayerController) {
             composable("link-scan") { dev.spooteer.ui.screens.LinkScanScreen(nav) }
             composable("settings") { SettingsScreen(nav) }
             composable("appearance") { dev.spooteer.ui.screens.AppearanceScreen(nav) }
+            composable("log") { dev.spooteer.ui.screens.LogScreen(nav) }
             composable("import") { ImportScreen(nav) }
             composable(
                 "ytm-login?email={email}",
