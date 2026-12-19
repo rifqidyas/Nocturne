@@ -11,6 +11,8 @@ import dev.spooteer.data.model.Track
 import dev.spooteer.data.source.AudioProvider
 import dev.spooteer.data.source.MetadataProvider
 import dev.spooteer.data.source.ResolvedStream
+import dev.spooteer.data.source.Trouble
+import dev.spooteer.data.source.YouTubePause
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -260,9 +262,19 @@ class YouTubeAudioProvider(
     /** Strict matcher: video id, or null when the song isn't on YouTube Music. */
     private val matchTrack: (suspend (Track) -> String?)? = null,
 ) : AudioProvider {
+    /** Set while YouTube turns this connection away. */
+    val pause = YouTubePause()
+
     override val name = "NewPipe YouTube"
 
-    private suspend fun info(track: Track): Pair<String, StreamInfo> = withContext(Dispatchers.IO) {
+    private suspend fun info(track: Track): Pair<String, StreamInfo> = try {
+        lookUp(track)
+    } catch (e: Exception) {
+        if (Trouble.of(e) == Trouble.REFUSED) pause.refused()
+        throw e
+    }
+
+    private suspend fun lookUp(track: Track): Pair<String, StreamInfo> = withContext(Dispatchers.IO) {
         val id = if (track.isYouTube) track.sourceId
         else cachedMatch(track.id)
             ?: if (matchTrack != null) matchTrack.invoke(track) ?: throw NotOnYouTubeMusic(track.title)

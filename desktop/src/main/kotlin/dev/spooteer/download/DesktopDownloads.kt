@@ -1,5 +1,7 @@
 package dev.spooteer.download
 
+import kotlinx.coroutines.delay
+import dev.spooteer.data.source.Trouble
 import dev.spooteer.i18n.tr
 import dev.spooteer.data.log.LogArea
 import dev.spooteer.data.log.logName
@@ -80,8 +82,17 @@ class DownloadCenter(private val c: AppContainer) {
                     val videoId = if (t.isYouTube) null
                     else c.store.verifiedMatch(t.id) ?: c.trackMatcher.match(t) ?: error("not on YouTube Music")
                     val key = AppContainer.cacheKey(t.id, true, videoId)
-                    c.audioFiles.fetch(t.id, videoId, c.audioFiles.offlineFile(key)) { p ->
-                        _progress.update { it + (t.id to p) }
+                    var tries = 0
+                    while (true) {
+                        // While YouTube refuses this connection, downloads wait instead of failing.
+                        delay(c.audio.pause.leftMs)
+                        try {
+                            c.audioFiles.fetch(t.id, videoId, c.audioFiles.offlineFile(key)) { p -> _progress.update { it + (t.id to p) } }
+                            break
+                        } catch (e: Exception) {
+                            if (!Trouble.of(e).askLess || ++tries > Trouble.REFUSED_TRIES) throw e
+                            c.audio.pause.refused()
+                        }
                     }
                     keys[t.id] = key
                     saveIndex()

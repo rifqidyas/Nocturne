@@ -46,6 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Background playback with media notification, lock screen and headset controls. */
 @OptIn(UnstableApi::class)
@@ -160,7 +161,7 @@ class PlaybackService : MediaSessionService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             heard.playing(isPlaying)
-            if (isPlaying) { recovery.onPlaying(); stopWaiting(); c.playbackMessage = null }
+            if (isPlaying) { recovery.onPlaying(); stopWaiting(); c.audio.pause.over(); c.playbackMessage = null; prefetchNext(player) }
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -180,11 +181,18 @@ class PlaybackService : MediaSessionService() {
             // again costs more than the piece of the song that is missing.)
             if (trouble != Trouble.CONNECTION) c.resolver.invalidate(item.mediaId)
             val notOnYouTube = trouble == Trouble.MISSING
-            val action = recovery.onError(item.mediaId, trouble.passes, hasNext = next != C.INDEX_UNSET, notOnYouTube = notOnYouTube)
+            val action = recovery.onError(item.mediaId, trouble.passes, hasNext = next != C.INDEX_UNSET, notOnYouTube = notOnYouTube, denied = trouble == Trouble.DENIED, refused = trouble.askLess)
+            // (A refused lookup is already counted, by the lookup itself.)
+            if (action == PlaybackRecovery.Action.WAIT_FOR_NETWORK && trouble.askLess && httpCode(error) != null) c.audio.pause.refused()
+            waitingFor = trouble
             val name = c.findTrack(item.mediaId)?.logName ?: item.mediaId
             when (action) {
                 PlaybackRecovery.Action.RETRY -> AppLog.warn(LogArea.PLAYBACK, tr("Lagu dicoba lagi: ", "Trying the song again: ") + name, error)
-                PlaybackRecovery.Action.WAIT_FOR_NETWORK -> AppLog.warn(LogArea.PLAYBACK, (if (trouble == Trouble.BUSY) tr("YouTube sibuk, menunggu untuk ", "YouTube is busy, waiting to play ") else tr("Menunggu internet untuk ", "Waiting for internet to play ")) + name, error)
+                PlaybackRecovery.Action.WAIT_FOR_NETWORK -> AppLog.warn(LogArea.PLAYBACK, when {
+                    trouble.askLess -> tr("YouTube menolak jaringan ini, menunggu untuk ", "YouTube turns this network away, waiting to play ")
+                    trouble == Trouble.BUSY -> tr("YouTube sibuk, menunggu untuk ", "YouTube is busy, waiting to play ")
+                    else -> tr("Menunggu internet untuk ", "Waiting for internet to play ")
+                } + name, error)
                 PlaybackRecovery.Action.SKIP -> AppLog.error(LogArea.PLAYBACK, tr("Lagu dilewati: ", "Song skipped: ") + name, error)
                 PlaybackRecovery.Action.STOP -> AppLog.error(LogArea.PLAYBACK, tr("Lagu gagal diputar: ", "Song couldn't play: ") + name, error)
             }
@@ -204,7 +212,9 @@ class PlaybackService : MediaSessionService() {
                 }
                 PlaybackRecovery.Action.SKIP -> {
                     // Broken video: look again next time. "Not on YouTube Music" stays marked (no wrong song).
-                    if (!notOnYouTube) c.store.forgetMatch(item.mediaId)
+                    // A refused song isn't broken: its match stays.
+                    if (trouble == Trouble.SONG) c.store.forgetMatch(item.mediaId)
+                    stopWaiting()
                     player.seekTo(next, 0)
                     player.prepare()
                 }
@@ -212,9 +222,14 @@ class PlaybackService : MediaSessionService() {
             }
             // (After the change above: another song coming up clears it.)
             c.playbackMessage = when (action) {
-                PlaybackRecovery.Action.RETRY, PlaybackRecovery.Action.WAIT_FOR_NETWORK -> trouble.waitingText(online)
+                PlaybackRecovery.Action.RETRY -> trouble.waitingText(online)
+                PlaybackRecovery.Action.WAIT_FOR_NETWORK -> trouble.waitingText(online, attempt = recovery.refusedTries)
                 PlaybackRecovery.Action.SKIP -> null
-                PlaybackRecovery.Action.STOP -> if (notOnYouTube) tr("Lagu ini tidak ada di YouTube Music", "This song isn't on YouTube Music") else tr("Lagu ini tidak bisa diputar", "This song can't be played")
+                PlaybackRecovery.Action.STOP -> when {
+                    notOnYouTube -> tr("Lagu ini tidak ada di YouTube Music", "This song isn't on YouTube Music")
+                    trouble.askLess -> trouble.gaveUpText()
+                    else -> tr("Lagu ini tidak bisa diputar", "This song can't be played")
+                }
             }
         }
     }
@@ -235,11 +250,12 @@ class PlaybackService : MediaSessionService() {
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var waitJob: Job? = null
     private var retryJob: Job? = null
+    private var waitingFor = Trouble.CONNECTION
 
     /**
      * Keep the song and its position, and try again: soon at first, then every 30 s (see
-     * [Trouble.waitMs]), and at once when the internet comes back. Gives up after 15 minutes
-     * (stays paused).
+     * [Trouble.waitMs]; every 10 s, 10 times, while YouTube refuses), and at once when the internet comes
+     * back or the phone moves to another network. Gives up after 15 minutes (stays paused).
      */
     private fun waitForNetwork(player: ExoPlayer) {
         if (waitJob?.isActive == true) return
@@ -248,9 +264,16 @@ class PlaybackService : MediaSessionService() {
             val cb = object : ConnectivityManager.NetworkCallback() {
                 // Called for every change of the signal too: only "it works again" counts.
                 private var worked: Boolean? = null
+                private var last: Network? = null
                 override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                     val works = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    if (works && worked == false) scope.launch { resumeIfWaiting(player) }
+                    val moved = last != null && last != network
+                    if (works && (worked == false || moved)) scope.launch {
+                        // Another network has another address, which YouTube may well accept.
+                        if (moved) { c.audio.pause.over(); recovery.newNetwork() }
+                        resumeIfWaiting(player)
+                    }
+                    if (works) last = network
                     worked = works
                 }
                 override fun onLost(network: Network) { worked = false }
@@ -261,10 +284,10 @@ class PlaybackService : MediaSessionService() {
             val until = System.currentTimeMillis() + 15 * 60_000L
             var attempt = 0
             while (System.currentTimeMillis() < until) {
-                delay(Trouble.waitMs(attempt++))
+                delay(if (waitingFor.askLess) c.audio.pause.leftMs.coerceAtLeast(1000) else Trouble.waitMs(attempt++))
                 resumeIfWaiting(player)
             }
-            c.playbackMessage = tr("Internet belum kembali. Tekan putar untuk mencoba lagi.", "The internet isn't back yet. Press play to try again.")
+            c.playbackMessage = waitingFor.gaveUpText()
             player.pause() // also stops waiting
         }
     }
@@ -283,9 +306,13 @@ class PlaybackService : MediaSessionService() {
         networkCallback = null
     }
 
+    private var prefetchJob: Job? = null
+
     /**
      * Finding a song's YouTube stream takes 1-3 s. Do it for the next 2 songs
-     * while the current one plays, so "next" starts almost instantly.
+     * while the current one plays, so "next" starts almost instantly. Not right away: songs you
+     * only skip past aren't looked up. Only while music plays: if this song is still waiting for
+     * YouTube, asking for others too would keep it refusing for longer.
      */
     private fun prefetchNext(player: ExoPlayer) {
         val hq = c.store.state.value.settings.highQuality
@@ -295,10 +322,17 @@ class PlaybackService : MediaSessionService() {
             .map { player.getMediaItemAt(it) }
             .filterNot { c.downloads.isDownloaded(it.mediaId) } // offline songs need nothing
         if (next.isEmpty()) return
-        scope.launch(Dispatchers.IO) {
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch {
+            delay(2_000)
             next.forEach { item ->
-                runCatching { c.resolver.resolve(item.mediaId, hq) }
-                if (item.asVideo) runCatching { c.resolver.resolve(item.mediaId, hq, video = true) }
+                for (attempt in 1..3) {
+                    delay(c.audio.pause.leftMs)
+                    if (!player.isPlaying) return@launch // goes on when it plays again
+                    val e = withContext(Dispatchers.IO) { runCatching { c.resolver.resolve(item.mediaId, hq) }.exceptionOrNull() }
+                    if (Trouble.of(e) != Trouble.REFUSED) break
+                }
+                if (item.asVideo) withContext(Dispatchers.IO) { runCatching { c.resolver.resolve(item.mediaId, hq, video = true) } }
             }
         }
     }

@@ -3,6 +3,7 @@ package dev.spooteer
 import androidx.media3.common.PlaybackException
 import dev.spooteer.data.source.Trouble
 import dev.spooteer.data.source.YouTubeHttpException
+import dev.spooteer.data.source.YouTubePause
 import dev.spooteer.playback.PlaybackRecovery
 import dev.spooteer.playback.PlaybackRecovery.Action
 import org.junit.Assert.assertEquals
@@ -107,15 +108,73 @@ class PlaybackRecoveryTest {
     }
 
     @Test fun aBusyYouTubeIsWaitedFor() {
-        for (c in listOf(429, 500, 503)) { assertEquals(Trouble.BUSY, trouble(null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, http = c)); assertEquals(Trouble.BUSY, trouble(loading(YouTubeHttpException(c)))) }
-        assertEquals(Trouble.BUSY, trouble(loading(org.schabi.newpipe.extractor.exceptions.ReCaptchaException("reCaptcha", "https://youtube.com"))))
+        for (c in listOf(408, 500, 503)) { assertEquals(Trouble.BUSY, trouble(null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, http = c)); assertEquals(Trouble.BUSY, trouble(loading(YouTubeHttpException(c)))) }
+    }
+
+    /** A friend's log (2026-12-19): "Sign in to confirm that you're not a bot", and 403 for the audio itself. */
+    @Test fun aRefusedSongIsTried10TimesThenSkipped() {
+        val bot = loading(org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException("LOGIN_REQUIRED"))
+        val captcha = loading(org.schabi.newpipe.extractor.exceptions.ReCaptchaException("reCaptcha", "https://youtube.com"))
+        val limited = loading(org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException("Got error UNPLAYABLE: \"This content isn't available, try again later.\""))
+        val swapped = loading(org.schabi.newpipe.extractor.exceptions.ExtractionException("VISIONOS player response is not valid"))
+        for (t in listOf(trouble(bot), trouble(captcha), trouble(limited), trouble(loading(YouTubeHttpException(429))), trouble(null, http = 429))) assertEquals(Trouble.REFUSED, t)
+        for (t in listOf(trouble(null, http = 403), trouble(loading(YouTubeHttpException(403))), trouble(swapped))) assertEquals(Trouble.DENIED, t)
+        assertTrue(Trouble.REFUSED.passes && Trouble.DENIED.passes)
+
+        // The user's rule: 10 tries, then the next song. A network that refuses everything doesn't race through the list.
+        val r = PlaybackRecovery()
+        fun refused(id: String) = r.onError(id, networkProblem = true, hasNext = true, refused = true)
+        for ((song, end) in listOf("s1" to Action.SKIP, "s2" to Action.SKIP, "s3" to Action.SKIP, "s4" to Action.STOP)) {
+            repeat(10) { assertEquals(Action.WAIT_FOR_NETWORK, refused(song)); assertTrue(r.waitingForNetwork); assertEquals(it + 1, r.refusedTries) }
+            assertEquals(song, end, refused(song)); assertFalse(r.waitingForNetwork)
+        }
+        r.onPlaying()
+        repeat(10) { r.onError("last", true, hasNext = false, refused = true) }
+        assertEquals("nothing after it", Action.STOP, r.onError("last", true, hasNext = false, refused = true))
+        // Playing, pausing, another song or another network: all 10 again.
+        for (fresh in listOf<() -> Unit>({ r.onPlaying() }, { r.cancelWait() }, { refused("b") }, { r.newNetwork() })) {
+            repeat(9) { refused("a") }; fresh(); assertEquals(Action.WAIT_FOR_NETWORK, refused("a")); assertEquals(1, r.refusedTries); r.onPlaying()
+        }
+
+        // A refused address: two fresh ones first, then the same 10.
+        fun denied(id: String) = r.onError(id, networkProblem = true, hasNext = true, denied = true)
+        assertEquals(Action.RETRY, denied("a")); assertEquals(0, r.retryInMs)
+        assertEquals(Action.RETRY, denied("a")); assertFalse(r.waitingForNetwork)
+        repeat(10) { assertEquals(Action.WAIT_FOR_NETWORK, denied("a")) }
+        assertEquals(Action.SKIP, denied("a"))
+        r.onPlaying(); assertEquals("later in the song: fresh addresses again", Action.RETRY, denied("a"))
+
+        dev.spooteer.i18n.Lang.apply("ID")
+        assertEquals("YouTube menolak jaringan ini, mencoba lagi (3 dari 10)…", Trouble.REFUSED.waitingText(attempt = 3))
+    }
+
+    @Test fun refusedTriesAre10SecondsApart() {
+        var t = 1_000_000L
+        val p = YouTubePause { t }
+        assertEquals(0, p.leftMs)
+        p.refused(); assertEquals(10_000, p.leftMs)
+        // Other songs refused meanwhile: the same refusal.
+        t += 4_000; p.refused(); assertEquals(6_000, p.leftMs)
+        t += 6_000; assertEquals(0, p.leftMs); p.refused(); assertEquals(10_000, p.leftMs)
+        p.over(); assertEquals(0, p.leftMs)
+        // The clock was set back: never longer than 10 s.
+        p.refused(); t -= 86_400_000; assertEquals(10_000, p.leftMs)
+    }
+
+    @Test fun aWaitingDownloadCanBeCancelled() {
+        val p = YouTubePause().apply { refused() }
+        var got: Throwable? = null
+        val thread = Thread { got = runCatching { p.await() }.exceptionOrNull() }.apply { start() }
+        Thread.sleep(200); assertTrue(thread.isAlive); thread.interrupt(); thread.join(2000)
+        assertTrue("$got", got is java.io.InterruptedIOException)
+        p.over(); p.await() // nothing to wait for
     }
 
     @Test fun aBrokenSongIsToldApart() {
-        // A refused or expired address is looked up again, not waited for.
-        for (c in listOf(403, 404, 410)) assertEquals(Trouble.SONG, trouble(null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, http = c))
+        for (c in listOf(404, 410)) assertEquals(Trouble.SONG, trouble(null, PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS, http = c))
         assertEquals(Trouble.SONG, trouble(loading(IllegalArgumentException("Tidak ada stream audio"))))
         assertEquals(Trouble.SONG, trouble(loading(org.schabi.newpipe.extractor.exceptions.PrivateContentException("private"))))
+        assertEquals(Trouble.SONG, trouble(loading(org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException("Got error ERROR: \"This video is unavailable\""))))
         assertEquals(Trouble.MISSING, trouble(loading(dev.spooteer.data.youtube.NotOnYouTubeMusic("Lagu"))))
     }
 

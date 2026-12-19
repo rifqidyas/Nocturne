@@ -40,11 +40,13 @@ class DownloadCenter(
     databaseProvider: DatabaseProvider,
 ) {
     val manager: DownloadManager = DownloadManager(
-        context, databaseProvider, c.downloadCache, c.resolvingDataSource, Executors.newFixedThreadPool(PARALLEL),
+        context, databaseProvider, c.downloadCache, c.downloadDataSource, Executors.newFixedThreadPool(PARALLEL),
     ).apply {
         // Each song now downloads at full line speed (see StreamResolver.fullSpeed); a few at
         // once also hide the second or two each song spends finding its stream.
         maxParallelDownloads = PARALLEL
+        // While YouTube refuses, the tries are 10 s apart (AppContainer.downloadDataSource).
+        minRetryCount = dev.spooteer.data.source.Trouble.REFUSED_TRIES
         // Default: download on any network. Set to NETWORK_UNMETERED for Wi-Fi only.
         requirements = Requirements(Requirements.NETWORK)
     }

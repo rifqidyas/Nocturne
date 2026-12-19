@@ -1,5 +1,7 @@
 package dev.spooteer.playback
 
+import android.content.Context
+import android.net.ConnectivityManager
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -17,8 +19,19 @@ import java.util.concurrent.ConcurrentHashMap
  * Media3's loader thread, so blocking here never touches the UI thread.
  */
 @OptIn(UnstableApi::class)
-class StreamResolver(private val c: AppContainer) {
-    private val cache = ConcurrentHashMap<String, ResolvedStream>()
+class StreamResolver(private val c: AppContainer, context: Context) {
+    /** [network]: the audio's address only works from the network it was looked up on. */
+    private class Found(val stream: ResolvedStream, val network: Long?)
+
+    private val cache = ConcurrentHashMap<String, Found>()
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+
+    private fun network(): Long? = runCatching { connectivity?.activeNetwork?.networkHandle }.getOrNull()
+
+    private fun cached(key: String): ResolvedStream? = cache[key]?.takeIf {
+        val now = network()
+        it.stream.expiresAtMs > System.currentTimeMillis() && (it.network == null || now == null || it.network == now)
+    }?.stream
 
     fun resolveDataSpec(spec: DataSpec): DataSpec {
         val uri = spec.uri
@@ -39,17 +52,18 @@ class StreamResolver(private val c: AppContainer) {
     fun resolve(trackId: String, hq: Boolean, video: Boolean = false, videoId: String? = null): ResolvedStream {
         val vid = videoId ?: if (trackId.startsWith(Track.YT)) null else c.store.verifiedMatch(trackId)
         val key = "$trackId#$hq#$video#$vid"
-        cache[key]?.let { if (it.expiresAtMs > System.currentTimeMillis()) return it }
+        cached(key)?.let { return it }
         // One lookup per song at a time: if the prefetch is already resolving it, the
         // player waits for that result instead of starting a second YouTube request.
         synchronized(locks.getOrPut(key) { Any() }) {
-            cache[key]?.let { if (it.expiresAtMs > System.currentTimeMillis()) return it }
+            cached(key)?.let { return it }
             return resolveNow(trackId, hq, video, key, vid)
         }
     }
 
     private fun resolveNow(trackId: String, hq: Boolean, video: Boolean, key: String, videoId: String?): ResolvedStream {
         val known = c.findTrack(trackId)
+        val network = network()
         // A fixed video: resolve that YouTube video directly (keeps the Spotify title for messages).
         val track = if (videoId != null) Track(Track.YT + videoId, known?.title.orEmpty(), known?.artists.orEmpty())
         else known ?: fallbackTrack(trackId)
@@ -58,7 +72,7 @@ class StreamResolver(private val c: AppContainer) {
         } catch (e: Exception) {
             throw IOException(dev.spooteer.i18n.tr("Gagal memuat ", "Couldn't load ") + "${track.title}: ${e.message}", e)
         }
-        cache[key] = stream
+        cache[key] = Found(stream, network)
         return stream
     }
 

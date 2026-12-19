@@ -73,6 +73,7 @@ class PlayerController(context: Context) {
     /** The song being tried again, how often so far, and since when. */
     private var failedTrack: String? = null
     private var attempts = 0
+    private var refusals = 0
     private var failedSince = 0L
 
     private val _ui = MutableStateFlow(PlayerUi())
@@ -288,6 +289,7 @@ class PlayerController(context: Context) {
     }
 
     fun pause() {
+        failedTrack = null // pressing play later starts with all the tries again
         if (!playWhenReady) return
         playWhenReady = false
         engine.pause()
@@ -369,16 +371,17 @@ class PlayerController(context: Context) {
                 engine.load(f, startMs, playWhenReady, object : AudioEngine.Listener {
                     override fun onReady(durationMs: Long) = onMain {
                         loaded = true; buffering = false; failuresInRow = 0; failedTrack = null; error = null
+                        c.audio.pause.over()
                         _position.value = PlayerPosition(startMs, durationMs)
                         publish()
                         watchForCrossfade(track)
+                        prefetch()
                     }
                     override fun onEnded() = onMain { songEnded() }
                     override fun onError(message: String) = onMain { failed(track, Exception(message)) }
                 }, fadeInMs = fadeMs)
             }.onFailure { failed(track, it) }
         }
-        prefetch()
     }
 
     // ---- Crossfade -----------------------------------------------------------------------
@@ -460,6 +463,7 @@ class PlayerController(context: Context) {
     /**
      * Trouble that passes (slow, cut off or no internet, a busy YouTube): keep the song and try it
      * again, soon at first, then every 30 s, for up to 15 minutes while you still want it to play.
+     * A song YouTube refuses is tried 10 times, 10 s apart, and then skipped too.
      * A song that can't be played is tried once more and then skipped, at most 3 in a row.
      */
     private fun failed(track: Track, e: Throwable) {
@@ -468,18 +472,20 @@ class PlayerController(context: Context) {
         loaded = false
         val trouble = Trouble.of(e)
         if (trouble != Trouble.CONNECTION) c.resolver.invalidate(track.id)
-        if (failedTrack != track.id) { failedTrack = track.id; attempts = 0; failedSince = System.currentTimeMillis() }
-        val again = if (trouble.passes) System.currentTimeMillis() - failedSince < 15 * 60_000L else trouble == Trouble.SONG && attempts == 0
+        if (failedTrack != track.id) { failedTrack = track.id; attempts = 0; refusals = 0; failedSince = System.currentTimeMillis() }
+        val again = if (trouble.askLess) refusals < Trouble.REFUSED_TRIES else if (trouble.passes) System.currentTimeMillis() - failedSince < 15 * 60_000L else trouble == Trouble.SONG && attempts == 0
         if (again && playWhenReady) {
+            if (trouble.askLess) { refusals++; c.audio.pause.refused() }
             AppLog.warn(LogArea.PLAYBACK, when (trouble) {
                 Trouble.CONNECTION -> tr("Menunggu internet untuk ", "Waiting for internet to play ")
                 Trouble.BUSY -> tr("YouTube sibuk, menunggu untuk ", "YouTube is busy, waiting to play ")
+                Trouble.REFUSED, Trouble.DENIED -> tr("YouTube menolak jaringan ini, menunggu untuk ", "YouTube turns this network away, waiting to play ")
                 else -> tr("Lagu dicoba lagi: ", "Trying the song again: ")
             } + track.logName, e)
-            error = trouble.waitingText()
+            error = trouble.waitingText(attempt = refusals)
             publish()
             val resumeAt = _position.value.positionMs
-            val wait = Trouble.waitMs(if (trouble.passes) attempts else 1)
+            val wait = if (trouble.askLess) c.audio.pause.leftMs.coerceAtLeast(1000) else Trouble.waitMs(if (trouble.passes) attempts else 1)
             attempts++
             waitJob = c.appScope.launch {
                 delay(wait)
@@ -491,11 +497,12 @@ class PlayerController(context: Context) {
         error = when (trouble) {
             Trouble.MISSING -> tr("Lagu ini tidak ada di YouTube Music", "This song isn't on YouTube Music")
             Trouble.SONG -> tr("Lagu ini tidak bisa diputar", "This song can't be played")
-            else -> tr("Internet belum kembali. Tekan putar untuk mencoba lagi.", "The internet isn't back yet. Press play to try again.")
+            else -> trouble.gaveUpText()
         }
-        if (!trouble.passes) failuresInRow++
+        val skip = !trouble.passes || trouble.askLess
+        if (skip) failuresInRow++
         if (trouble == Trouble.SONG) c.store.forgetMatch(track.id)
-        if (!trouble.passes && failuresInRow < 3 && index + 1 < items.size && playWhenReady) {
+        if (skip && failuresInRow <= 3 && index + 1 < items.size && playWhenReady) {
             AppLog.error(LogArea.PLAYBACK, tr("Lagu dilewati: ", "Song skipped: ") + track.logName, e)
             publish()
             index++
@@ -507,12 +514,20 @@ class PlayerController(context: Context) {
         }
     }
 
-    /** The next 2 songs are fetched while this one plays, so "next" starts at once. */
+    /**
+     * The next 2 songs are fetched while this one plays, so "next" starts at once. Not right away:
+     * songs you only skip past aren't fetched, nor any while this one still waits for YouTube.
+     */
     private fun prefetch() {
         val next = items.drop(index + 1).take(2).map { it.track }.filterNot { c.downloads.isDownloaded(it.id) }
         if (next.isEmpty()) return
-        c.appScope.launch(Dispatchers.IO) {
-            next.forEach { runCatching { c.audioFiles.fileFor(it) } }
+        val now = items.getOrNull(index)?.track?.id
+        c.appScope.launch {
+            next.forEach { song ->
+                delay(2_000 + c.audio.pause.leftMs)
+                if (!loaded || items.getOrNull(index)?.track?.id != now) return@launch
+                withContext(Dispatchers.IO) { runCatching { c.audioFiles.fileFor(song) } }
+            }
         }
     }
 

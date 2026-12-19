@@ -196,7 +196,7 @@ class AppContainer(private val context: Context) {
     /** What the player says about the song that isn't playing now (slow internet, can't be played); null while it plays. */
     @Volatile var playbackMessage: String? = null
 
-    val resolver by lazy { StreamResolver(this) }
+    val resolver by lazy { StreamResolver(this, context) }
 
     // ---- Media caches --------------------------------------------------------
     private val databaseProvider by lazy { StandaloneDatabaseProvider(context) }
@@ -219,6 +219,11 @@ class AppContainer(private val context: Context) {
     /** spooteer://track/<id>  ->  real (expiring) YouTube stream URL, resolved lazily. */
     val resolvingDataSource by lazy {
         ResolvingDataSource.Factory(httpDataSource) { spec -> resolver.resolveDataSpec(spec) }
+    }
+
+    /** Downloads: the same, but they leave YouTube alone while it refuses this connection. */
+    val downloadDataSource by lazy {
+        ResolvingDataSource.Factory(httpDataSource) { spec -> audio.pause.await(); resolver.resolveDataSpec(spec) }
     }
 
     /** Player reads: downloads first (read-only), then stream cache, then network. */

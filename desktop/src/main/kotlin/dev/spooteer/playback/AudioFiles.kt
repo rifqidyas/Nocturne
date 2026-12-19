@@ -3,6 +3,7 @@ package dev.spooteer.playback
 import dev.spooteer.AppContainer
 import dev.spooteer.data.local.replaceFile
 import dev.spooteer.data.model.Track
+import dev.spooteer.data.source.Trouble
 import dev.spooteer.data.source.YouTubeHttpException
 import dev.spooteer.data.youtube.NewPipeDownloader
 import kotlinx.coroutines.Dispatchers
@@ -158,7 +159,8 @@ class AudioFiles(
                 if (pos <= end) throw IOException("piece ended early")
             } catch (e: IOException) {
                 coroutineContext.ensureActive()
-                if (++tries >= 5) throw e
+                // (A refused address stays refused: look up a fresh one.)
+                if (++tries >= 5 || e is YouTubeHttpException && Trouble.ofHttp(e.code) != Trouble.BUSY) throw e
             }
         }
     }

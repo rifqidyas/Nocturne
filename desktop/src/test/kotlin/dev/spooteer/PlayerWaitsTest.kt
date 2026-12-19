@@ -4,11 +4,19 @@ import android.content.Context
 import dev.spooteer.data.model.Track
 import dev.spooteer.i18n.Lang
 import dev.spooteer.playback.PlayerController
+import dev.spooteer.data.youtube.NewPipeDownloader
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.localization.ContentCountry
+import org.schabi.newpipe.extractor.localization.Localization
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
@@ -40,5 +48,26 @@ class PlayerWaitsTest {
             player.next(); Thread.sleep(300); assertEquals(1, player.ui.value.queueIndex)
             player.pause(); Thread.sleep(4_500); assertEquals(1, player.ui.value.queueIndex); assertTrue(!player.ui.value.isPlaying && !player.ui.value.isBuffering)
         } finally { ProxySelector.setDefault(before) }
+    }
+
+    /** YouTube refuses this network: the same song, one question every 10 s, and none for the songs after it. */
+    @Test fun triesARefusedSongEvery10Seconds() {
+        Lang.apply("ID")
+        val asked = java.util.Collections.synchronizedList(ArrayList<Long>())
+        val refusing = OkHttpClient.Builder().addInterceptor { c ->
+            if ("/player" in c.request().url.encodedPath) asked += System.currentTimeMillis()
+            val body = """{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm that you\u2019re not a bot"},"responseContext":{"visitorData":"v"}}"""
+            Response.Builder().request(c.request()).protocol(Protocol.HTTP_2).code(200).message("OK").header("Content-Type", "application/json").body(body.padEnd(200).toResponseBody(null)).build()
+        }.build()
+        val ctx = Context(tmp.newFolder(), tmp.newFolder()); DesktopApp.container = AppContainer(ctx)
+        DesktopApp.container.audio // sets up NewPipe; replaced by the refusing one:
+        NewPipe.init(NewPipeDownloader(refusing), Localization("id", "ID"), ContentCountry("ID"))
+        val player = PlayerController(ctx)
+        player.play((1..5).map { Track("yt:aaaaaaaaaa$it", "Lagu $it", listOf("A")) })
+        val seen = LinkedHashSet<String?>(); val until = System.currentTimeMillis() + 13_000
+        while (System.currentTimeMillis() < until) { player.ui.value.let { seen += it.error; assertEquals(0, it.queueIndex) }; Thread.sleep(50) }
+        assertEquals(listOf(null, "YouTube menolak jaringan ini, mencoba lagi (1 dari 10)…", "YouTube menolak jaringan ini, mencoba lagi (2 dari 10)…"), seen.toList())
+        assertEquals("one question per try", 2, asked.size); assertTrue("${asked[1] - asked[0]}", asked[1] - asked[0] in 9_500..12_000)
+        player.pause()
     }
 }

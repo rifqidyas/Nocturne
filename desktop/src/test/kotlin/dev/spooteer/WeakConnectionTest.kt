@@ -6,6 +6,7 @@ import dev.spooteer.data.match.TrackMatcher
 import dev.spooteer.data.model.Track
 import dev.spooteer.data.source.Trouble
 import dev.spooteer.data.youtube.NewPipeDownloader
+import dev.spooteer.data.youtube.YouTubeAudioProvider
 import dev.spooteer.data.youtube.YouTubeMusicMetadataProvider
 import dev.spooteer.data.ytmusic.InnerTube
 import dev.spooteer.data.ytmusic.SearchFilter
@@ -51,6 +52,22 @@ class WeakConnectionTest {
         for (e in listOf<() -> Throwable>({ java.net.SocketTimeoutException("timeout") }, { java.net.UnknownHostException("x") }, { java.net.ProtocolException("unexpected end of stream") },
             { okhttp3.internal.http2.StreamResetException(okhttp3.internal.http2.ErrorCode.CANCEL) }, { IOException("unexpected end of stream") })) { fault = e; check("${e()}", Trouble.CONNECTION) }
         fault = null; code = 503; check("503", Trouble.BUSY)
+    }
+
+    /** YouTube answers "Sign in to confirm that you're not a bot": recognised, and it starts the pause. */
+    @Test fun aRefusedLookupStartsThePause() = runBlocking {
+        var asked = 0
+        val refusing = OkHttpClient.Builder().addInterceptor { c ->
+            asked++
+            val body = if ("/player" in c.request().url.encodedPath) """{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm that you\u2019re not a bot"},"responseContext":{"visitorData":"v"}}"""
+            else """{"responseContext":{"visitorData":"v"}}"""
+            Response.Builder().request(c.request()).protocol(Protocol.HTTP_2).code(200).message("OK").header("Content-Type", "application/json").body(body.padEnd(200).toResponseBody(null)).build()
+        }.build()
+        NewPipe.init(NewPipeDownloader(refusing), Localization("id", "ID"), ContentCountry("ID"))
+        val audio = YouTubeAudioProvider(cachedMatch = { "aaaaaaaaaaa" })
+        assertEquals(0, audio.pause.leftMs)
+        val e = runCatching { audio.resolve(song, true) }.exceptionOrNull()
+        assertEquals("$e", Trouble.REFUSED, Trouble.of(e)); assertTrue(audio.pause.leftMs in 9_000..10_000); assertTrue("asked $asked", asked in 1..3)
     }
 
     @Test fun aSongThatReallyIsntThereIsMarked() = runBlocking {

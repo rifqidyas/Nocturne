@@ -19,8 +19,8 @@ import dev.spooteer.data.source.Trouble
  *
  * Now: trouble that passes (slow, cut off or no internet, a busy YouTube) never skips and never
  * forgets the match: the current song waits (same position) and is tried again, soon at first and
- * then less often. Only a broken song is skipped, after [Trouble.SONG_RETRIES] more tries, and at
- * most [maxSkips] in a row.
+ * then less often. Skipped, at most [maxSkips] in a row: a broken song after [Trouble.SONG_RETRIES]
+ * more tries, and a song YouTube refuses after [Trouble.REFUSED_TRIES].
  */
 class PlaybackRecovery(private val maxSkips: Int = 3) {
     enum class Action {
@@ -28,15 +28,20 @@ class PlaybackRecovery(private val maxSkips: Int = 3) {
         RETRY,
         /** Keep the song and position; resume when the network is back. */
         WAIT_FOR_NETWORK,
-        /** This song is broken: forget its YouTube match and play the next one. */
+        /** This song is broken (its YouTube match is forgotten) or keeps being refused: play the next one. */
         SKIP,
-        /** Too many broken songs in a row (or none left): stop instead of racing ahead. */
+        /** Too many of those in a row (or none left): stop instead of racing ahead. */
         STOP,
     }
 
     private var retriedFor: String? = null
     private var retries = 0
     private var skipsInARow = 0
+    private var refusedFor: String? = null
+
+    /** After a refusal: which of the [Trouble.REFUSED_TRIES] comes next. */
+    var refusedTries = 0
+        private set
 
     /** After [Action.RETRY]: how long to wait first. */
     var retryInMs = 0L
@@ -46,9 +51,23 @@ class PlaybackRecovery(private val maxSkips: Int = 3) {
     var waitingForNetwork = false
         private set
 
-    /** [notOnYouTube]: the strict matcher found no same recording, so retrying can't help. */
-    fun onError(itemId: String, networkProblem: Boolean, hasNext: Boolean, notOnYouTube: Boolean = false): Action {
-        if (networkProblem) {
+    /**
+     * [notOnYouTube]: the strict matcher found no same recording, so retrying can't help.
+     * [refused]: YouTube turned this connection away. [denied]: only the audio's address; a fresh
+     * one often works at once.
+     */
+    fun onError(itemId: String, networkProblem: Boolean, hasNext: Boolean, notOnYouTube: Boolean = false, denied: Boolean = false, refused: Boolean = denied): Action {
+        if (networkProblem && !(denied && (retriedFor != itemId || retries < Trouble.SONG_RETRIES))) {
+            if (refused) {
+                if (refusedFor != itemId) { refusedFor = itemId; refusedTries = 0 }
+                if (refusedTries >= Trouble.REFUSED_TRIES) {
+                    startOver()
+                    if (!hasNext || skipsInARow >= maxSkips) return Action.STOP
+                    skipsInARow++
+                    return Action.SKIP
+                }
+                refusedTries++
+            }
             waitingForNetwork = true
             return Action.WAIT_FOR_NETWORK
         }
@@ -73,13 +92,19 @@ class PlaybackRecovery(private val maxSkips: Int = 3) {
 
     /** A song is actually playing again: everything is fine. */
     fun onPlaying() {
-        retriedFor = null
+        startOver()
         skipsInARow = 0
-        waitingForNetwork = false
     }
 
     /** The user pressed pause or picked another song: stop waiting. */
-    fun cancelWait() {
+    fun cancelWait() = startOver()
+
+    /** Another network: YouTube may well accept it, so the song gets all its tries again. */
+    fun newNetwork() { refusedFor = null }
+
+    private fun startOver() {
+        retriedFor = null
+        refusedFor = null
         waitingForNetwork = false
     }
 
