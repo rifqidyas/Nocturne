@@ -3,8 +3,8 @@ package dev.spooteer.ui.screens
 import androidx.compose.runtime.Composable
 
 /**
- * "Dengar bareng" is not part of the Windows app, so ListenTogetherScreen.kt is left out of
- * the desktop build. The shared Home header still calls TogetherButton; on Windows it shows nothing.
+ * Windows opens "Dengar bersama" from the sidebar (TogetherPage.kt); the shared Home header
+ * still calls TogetherButton, which shows nothing here.
  */
 @Composable
 @Suppress("UNUSED_PARAMETER")

@@ -3,6 +3,8 @@ package dev.spooteer.playback
 import dev.spooteer.data.log.LogArea
 import dev.spooteer.data.log.logName
 import dev.spooteer.data.log.AppLog
+import dev.spooteer.data.account.DayCount
+import dev.spooteer.data.account.SyncDays
 import dev.spooteer.data.source.Trouble
 import android.content.Context
 import androidx.media3.common.Player
@@ -27,6 +29,8 @@ data class PlayerUi(
     val track: Track? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
+    /** Play was pressed (also while it still loads or waits). */
+    val playWhenReady: Boolean = false,
     val shuffle: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val queue: List<Track> = emptyList(),
@@ -88,6 +92,7 @@ class PlayerController(context: Context) {
 
     init {
         engine.setVolume(_volume.value.toDouble())
+        c.together.watchers += ::publish
     }
 
     fun connect() = Unit
@@ -106,7 +111,10 @@ class PlayerController(context: Context) {
 
     fun currentPositionMs(): Long = if (loaded) engine.positionMs() else _position.value.positionMs
 
-    private val heard = dev.spooteer.data.local.HeardTimer(c.appScope) { c.store.markHeard(it) }
+    private val heard = dev.spooteer.data.local.HeardTimer(c.appScope, listened = { c.sync.count(DayCount(ms = it)) }) {
+        c.store.markHeard(it)
+        c.sync.count(SyncDays.heardAt(System.currentTimeMillis()))
+    }
 
     private fun publish() {
         heard.playing(playWhenReady && loaded && !buffering)
@@ -114,7 +122,9 @@ class PlayerController(context: Context) {
             track = items.getOrNull(index)?.track,
             isPlaying = playWhenReady && loaded && !buffering,
             isBuffering = playWhenReady && buffering,
-            shuffle = shuffle,
+            playWhenReady = playWhenReady,
+            // "Dengar bersama": the host mixes the queue, here it is already in that order.
+            shuffle = c.together.sharedShuffle ?: shuffle,
             repeatMode = repeatMode,
             queue = items.map { it.track },
             queueAuto = items.map { it.auto },
@@ -142,10 +152,12 @@ class PlayerController(context: Context) {
         }
         val tracks = all.filterNot { c.store.isUnavailable(it.id) }
         if (tracks.isEmpty()) return
+        val first = (if (start != null) tracks.indexOf(start) else 0).coerceAtLeast(0)
+        if (c.together.plays(tracks, first, shuffle)) return
         tracks.forEach { c.trackRegistry[it.id] = it }
         items.clear()
         tracks.forEachIndexed { i, t -> items += Item(t, auto = false, userQueued = false, seq = i.toDouble()) }
-        index = (if (start != null) tracks.indexOf(start) else 0).coerceAtLeast(0)
+        index = first
         this.shuffle = shuffle
         if (shuffle) shuffleUpcoming()
         playWhenReady = true
@@ -154,6 +166,7 @@ class PlayerController(context: Context) {
 
     /** "Tambahkan ke antrean": after the songs you queued before, right after the current song. */
     fun addToQueue(track: Track) {
+        c.together.adds(track)
         c.trackRegistry[track.id] = track
         if (items.isEmpty()) {
             items += Item(track, auto = false, userQueued = true, seq = 0.0)
@@ -183,6 +196,7 @@ class PlayerController(context: Context) {
                 android.widget.Toast.LENGTH_LONG).show()
             return
         }
+        c.together.playsNow(track)
         c.trackRegistry[track.id] = track
         if (items.isEmpty()) {
             items += Item(track, auto = false, userQueued = false, seq = 0.0)
@@ -206,6 +220,7 @@ class PlayerController(context: Context) {
     fun moveUpcoming(order: List<Int>) {
         val after = (index + 1 until items.size).toList()
         if (order.size != after.size || order.sorted() != after || order == after) return
+        c.together.moves(order)
         val moved = order.map { items[it] }
         if (!shuffle) {
             // Same places in the original order, now taken in the new order.
@@ -219,20 +234,44 @@ class PlayerController(context: Context) {
 
     fun removeAt(i: Int) {
         if (i !in items.indices || i == index) return
+        c.together.removes(i)
         items.removeAt(i)
         if (i < index) index--
         publish()
         checkAutoplay()
     }
 
+    /**
+     * "Dengar bersama": the queue of the friend who opened the session, in play order. The current
+     * song goes on undisturbed when it is the same one; otherwise [songs][at] starts at [positionMs].
+     */
+    fun follow(songs: List<Track>, auto: List<Boolean>, at: Int, positionMs: Long, play: Boolean) {
+        if (at !in songs.indices) return
+        songs.forEach { c.trackRegistry[it.id] = it }
+        val current = items.getOrNull(index)?.takeIf { it.track.id == songs[at].id }
+        val inPlace = items.map { it.track.id } == songs.map { it.id } && index != at
+        items.clear()
+        songs.forEachIndexed { i, t -> items += if (i == at && current != null) current.apply { seq = i.toDouble() } else Item(t, auto.getOrNull(i) == true, userQueued = false, seq = i.toDouble()) }
+        index = at
+        shuffle = false
+        if (current == null || inPlace) { playWhenReady = play; startCurrent(positionMs) }
+        else {
+            if (play != playWhenReady) { if (play) resume() else pause() }
+            publish()
+            prefetch()
+        }
+    }
+
     fun skipToIndex(i: Int) {
         if (i !in items.indices) return
+        c.together.touched(moved = true)
         index = i
         playWhenReady = true
         startCurrent(0)
     }
 
     fun toggleShuffle() {
+        if (c.together.shuffles()) return
         shuffle = !shuffle
         if (shuffle) shuffleUpcoming()
         else {
@@ -256,6 +295,7 @@ class PlayerController(context: Context) {
 
     /** Shuffle on, for a queue handed over in its shuffled order: the songs keep that order. */
     fun shuffleAsIs() {
+        if (c.together.following) return
         shuffle = true
         publish()
     }
@@ -265,6 +305,7 @@ class PlayerController(context: Context) {
     }
 
     fun cycleRepeat() {
+        c.together.touched(moved = false)
         repeatMode = when (repeatMode) {
             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
@@ -272,7 +313,7 @@ class PlayerController(context: Context) {
         }
         // Repeat (the whole list): after the last song it starts again from the first one,
         // so Autoplay songs already added after the current one are taken out.
-        if (repeatMode == Player.REPEAT_MODE_ALL) removeAutoAfterCurrent() else checkAutoplay()
+        if (repeatMode == Player.REPEAT_MODE_ALL && !c.together.following) removeAutoAfterCurrent() else checkAutoplay()
         publish()
         prefetch()
     }
@@ -283,10 +324,14 @@ class PlayerController(context: Context) {
 
     fun togglePlay() {
         if (items.isEmpty()) return
+        c.together.touched(moved = false)
         if (playWhenReady && loaded) { pause(); return }
         if (!loaded) { playWhenReady = true; startCurrent(_position.value.positionMs); return }
         resume()
     }
+
+    /** Play / pause pressed on a linked phone. */
+    fun pressPlay(play: Boolean) { c.together.touched(moved = false); if (play) resume() else pause() }
 
     fun pause() {
         failedTrack = null // pressing play later starts with all the tries again
@@ -310,6 +355,7 @@ class PlayerController(context: Context) {
 
     fun next() {
         if (items.isEmpty()) return
+        c.together.touched(moved = true)
         val n = when {
             index + 1 < items.size -> index + 1
             repeatMode == Player.REPEAT_MODE_ALL -> 0
@@ -322,6 +368,7 @@ class PlayerController(context: Context) {
     /** Back to the start of the song after 3 s, otherwise the previous song. */
     fun previous() {
         if (items.isEmpty()) return
+        c.together.touched(moved = true)
         if (currentPositionMs() > 3000 || index == 0) { seekTo(0); return }
         index--
         startCurrent(0)
@@ -330,11 +377,13 @@ class PlayerController(context: Context) {
     /** Straight to the song before this one (a swipe, which shows that song). */
     fun previousSong() {
         if (index !in 1..items.lastIndex) return
+        c.together.touched(moved = true)
         index--
         startCurrent(0)
     }
 
     fun seekTo(ms: Long) {
+        c.together.touched(moved = true)
         _position.value = _position.value.copy(positionMs = ms)
         if (loaded) engine.seekTo(ms)
     }
@@ -411,7 +460,8 @@ class PlayerController(context: Context) {
             while (true) {
                 delay(200)
                 if (items.getOrNull(index)?.track?.id != track.id || !loaded) return@launch
-                val fade = c.store.state.value.settings.crossfadeSec.coerceIn(0, 10) * 1000L
+                // Not while listening along: this laptop would be in the next song before the others.
+                val fade = if (c.together.following) 0 else c.store.state.value.settings.crossfadeSec.coerceIn(0, 10) * 1000L
                 val duration = engine.durationMs
                 if (fade <= 0 || !playWhenReady || duration < fade * 2 + 5_000) continue
                 val left = duration - engine.positionMs()
@@ -475,7 +525,10 @@ class PlayerController(context: Context) {
         if (failedTrack != track.id) { failedTrack = track.id; attempts = 0; refusals = 0; failedSince = System.currentTimeMillis() }
         val again = if (trouble.askLess) refusals < Trouble.REFUSED_TRIES else if (trouble.passes) System.currentTimeMillis() - failedSince < 15 * 60_000L else trouble == Trouble.SONG && attempts == 0
         if (again && playWhenReady) {
-            if (trouble.askLess) { refusals++; c.audio.pause.refused() }
+            if (trouble.askLess) {
+                refusals++; c.audio.pause.refused()
+                if (refusals == 1) c.sync.count(DayCount(r = 1))
+            }
             AppLog.warn(LogArea.PLAYBACK, when (trouble) {
                 Trouble.CONNECTION -> tr("Menunggu internet untuk ", "Waiting for internet to play ")
                 Trouble.BUSY -> tr("YouTube sibuk, menunggu untuk ", "YouTube is busy, waiting to play ")
@@ -500,7 +553,7 @@ class PlayerController(context: Context) {
             else -> trouble.gaveUpText()
         }
         val skip = !trouble.passes || trouble.askLess
-        if (skip) failuresInRow++
+        if (skip) { failuresInRow++; c.sync.count(DayCount(s = 1)) }
         if (trouble == Trouble.SONG) c.store.forgetMatch(track.id)
         if (skip && failuresInRow <= 3 && index + 1 < items.size && playWhenReady) {
             AppLog.error(LogArea.PLAYBACK, tr("Lagu dilewati: ", "Song skipped: ") + track.logName, e)
@@ -536,11 +589,13 @@ class PlayerController(context: Context) {
     private var fetching: Job? = null
 
     private fun removeAutoAfterCurrent() {
+        if (c.together.following) return
         for (i in items.indices.reversed()) if (i > index && items[i].auto) items.removeAt(i)
     }
 
     /** Nothing of yours after the current song: add similar songs (topped up when 5 or fewer are left). */
     private fun checkAutoplay() {
+        if (c.together.following) return // the host's queue, with the host's Autoplay
         if (!c.store.state.value.settings.autoplay || items.isEmpty()) return
         if (repeatMode == Player.REPEAT_MODE_ALL) return   // the list repeats
         val after = items.drop(index + 1)
@@ -557,7 +612,7 @@ class PlayerController(context: Context) {
             val songs = runCatching { c.youtubeMusic.similarSongs(seedVideo, seed.artists.firstOrNull(), exclude) }
                 .getOrDefault(emptyList())
                 .filter { it.id !in exclude }
-            if (songs.isEmpty()) return@launch
+            if (songs.isEmpty() || c.together.following) return@launch
             if (repeatMode == Player.REPEAT_MODE_ALL || items.drop(index + 1).any { !it.auto }) return@launch
             songs.forEach { c.trackRegistry[it.id] = it }
             var seq = (items.maxOfOrNull { it.seq } ?: 0.0) + 1

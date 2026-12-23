@@ -389,8 +389,8 @@ class DeviceLink(
             "take" -> if (p != null) scope.launch { takeOver(p, msg) }
             "cmd" -> if (p != null) when (msg.cmd) {
                 "toggle" -> p.togglePlay()
-                "play" -> p.resume()
-                "pause" -> p.pause()
+                "play" -> p.pressPlay(true)
+                "pause" -> p.pressPlay(false)
                 "next" -> p.next()
                 "prev" -> p.previous()
                 "seek" -> p.seekTo(msg.value.coerceAtLeast(0))

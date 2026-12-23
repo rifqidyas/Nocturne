@@ -1,6 +1,8 @@
 package dev.spooteer
 
+import dev.spooteer.data.account.DayCount
 import dev.spooteer.data.account.SyncActivity
+import dev.spooteer.data.account.SyncDays
 import dev.spooteer.data.account.SyncLibrary
 import dev.spooteer.data.account.SyncMerge
 import dev.spooteer.data.local.HistoryEntry
@@ -108,6 +110,31 @@ class SyncActivityTest {
         t.playing(true); kotlinx.coroutines.delay(160); assertEquals(listOf("a"), heard)
         t.song("b"); kotlinx.coroutines.delay(60); t.song("c"); kotlinx.coroutines.delay(300); assertEquals("b was skipped", listOf("a", "c"), heard)
         t.playing(false); t.playing(true); kotlinx.coroutines.delay(250); assertEquals("once per play", 2, heard.size)
+    }
+
+    @Test fun timePlayedIsPassedOnOnce() = kotlinx.coroutines.runBlocking {
+        var now = 0L
+        val ms = ArrayList<Long>()
+        val t = dev.spooteer.data.local.HeardTimer(this, needMs = 60_000, clock = { now }, listened = { ms += it }) {}
+        t.song("a"); now = 500; t.playing(true) // loading isn't playing
+        now = 3_500; t.playing(false); now = 9_000; t.playing(false); t.playing(true)
+        now = 10_000; t.song("b"); now = 12_000; t.playing(false)
+        assertEquals(listOf(3_000L, 1_000L, 2_000L), ms)
+    }
+
+    @Test fun daysAddUpAndOldOnesGo() {
+        val zone = java.time.ZoneId.of("Asia/Jakarta")
+        val late = java.time.Instant.parse("2026-12-20T17:30:00Z").toEpochMilli() // 00:30 in Jakarta
+        assertEquals("2026-12-21", SyncDays.dayOf(late, zone))
+        val sum = SyncDays.heardAt(late, zone).plus(SyncDays.heardAt(late, zone)).plus(DayCount(ms = 5_000, r = 1)).plus(SyncDays.heardAt(late + 3_600_000, zone))
+        assertEquals(DayCount(n = 3, ms = 5_000, h = mapOf("h0" to 2, "h1" to 1), r = 1), sum)
+
+        val expired = SyncDays.expired("2026-12-21")
+        assertTrue("daily/2026-09-21" in expired); assertTrue("90 days ago stays", "daily/2026-09-22" !in expired)
+        val one = DayCount(n = 1)
+        val days = listOf("2026-12-21", "2026-12-20", "2026-12-01", "2026-12-02", "2026-01-01").associateWith { one }
+        assertEquals("sent days go, unsent ones wait, very old ones don't",
+            setOf("2026-12-21", "2026-12-20", "2026-12-02"), SyncDays.kept(days, setOf("2026-12-02", "2026-01-01"), "2026-12-21").keys)
     }
 
     @Test fun firstSignInTakesExistingCountsAsTheyAre() {

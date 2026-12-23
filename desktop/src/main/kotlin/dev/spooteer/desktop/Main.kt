@@ -95,6 +95,7 @@ fun main() {
 
     application {
         val player = remember { PlayerController(context).also { container.link.attach(it) } }
+        val keys = remember { PlayerKeys(player) }
         val desktopNav = remember { DesktopNav() }
         val windowState = rememberWindowState(size = DpSize(1360.dp, 860.dp), position = WindowPosition.Aligned(androidx.compose.ui.Alignment.Center))
         val mini by desktopNav.miniPlayer
@@ -127,6 +128,7 @@ fun main() {
             resizable = false,
             alwaysOnTop = pinned,
             onPreviewKeyEvent = { e ->
+                if (keys.onKey(e)) return@Window true
                 if (e.key != Key.Spacebar) return@Window false
                 if (e.type == KeyEventType.KeyDown) player.togglePlay()
                 true
@@ -149,6 +151,7 @@ fun main() {
         Window(
             visible = !mini,
             onCloseRequest = {
+                container.together.closing()
                 container.link.detach(player)
                 player.release()
                 runCatching { javafx.application.Platform.exit() }
@@ -161,6 +164,7 @@ fun main() {
             // Space plays/pauses everywhere except while typing. Handled before the focused
             // element sees it, otherwise it would "press" the last clicked button again.
             onPreviewKeyEvent = { e ->
+                if (keys.onKey(e)) return@Window true
                 if (e.key != Key.Spacebar || dev.spooteer.ui.screens.Typing.active) return@Window false
                 if (e.type == KeyEventType.KeyDown) player.togglePlay()
                 true

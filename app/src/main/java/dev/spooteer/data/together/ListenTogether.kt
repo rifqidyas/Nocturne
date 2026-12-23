@@ -1,253 +1,192 @@
 package dev.spooteer.data.together
 
 import dev.spooteer.data.model.Track
+import dev.spooteer.i18n.tr
 import dev.spooteer.playback.PlayerController
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.security.SecureRandom
-import java.util.concurrent.TimeUnit
-
-/** What the host sends: the song, whether it plays, and where it was at [sentAt] (host clock). */
-@Serializable
-data class TogetherMessage(
-    val v: Int = 1,
-    /** "state", "hello" (a listener joined) or "end" (host closed the session). */
-    val type: String,
-    val track: Track? = null,
-    val playing: Boolean = false,
-    val positionMs: Long = 0,
-    val sentAt: Long = 0,
-    /** Random per-listener id, so the host counts each friend once. */
-    val from: String? = null,
-)
 
 sealed interface TogetherState {
     data object Idle : TogetherState
-    data class Hosting(val code: String, val listeners: Int) : TogetherState
-    data class Listening(val code: String, val track: Track?, val connected: Boolean) : TogetherState
-    data class Ended(val byHost: Boolean) : TogetherState
+    data class Hosting(val code: String, val listeners: Int, val connected: Boolean = false) : TogetherState
+    data class Listening(
+        val code: String,
+        val track: Track?,
+        val connected: Boolean,
+        /** Friends listening, without the host. */
+        val people: Int = 0,
+        /** False: the host still has Nocturne 2.0.0, where only the host picks the music. */
+        val canControl: Boolean = true,
+        val note: ListenNote? = null,
+    ) : TogetherState
+    data class Ended(val why: TogetherEnd) : TogetherState
+}
+
+enum class ListenNote { PAUSED_HERE, CANT_PLAY }
+enum class TogetherEnd { BY_HOST, NOT_FOUND, LOST }
+
+/** Something to tell the user in a short message (see LinkProblemToasts). */
+sealed interface TogetherEvent {
+    data class Added(val title: String) : TogetherEvent
+    data class Played(val title: String) : TogetherEvent
+    data object NotSent : TogetherEvent
+    data object NoAnswer : TogetherEvent
+    data object RelayFull : TogetherEvent
+    data object OldHost : TogetherEvent
+
+    fun text(): String = when (this) {
+        is Added -> tr("Temanmu menambahkan \"$title\" ke antrean", "Your friend added \"$title\" to the queue")
+        is Played -> tr("Temanmu memutar \"$title\"", "Your friend played \"$title\"")
+        NotSent -> tr("Perubahanmu tidak terkirim. Periksa internetmu.", "Your change wasn't sent. Check your internet.")
+        NoAnswer -> tr("Pembuat sesi tidak menjawab, jadi perubahanmu dibatalkan.", "The host isn't answering, so your change was undone.")
+        RelayFull -> tr("Server Dengar bersama sedang membatasi pesan dari jaringan ini. Coba lagi nanti.", "The Listen together server is limiting messages from this network. Try again later.")
+        OldHost -> tr("Temanmu memakai Nocturne versi lama, jadi hanya dia yang bisa memilih lagu.", "Your friend has an older Nocturne, so only they can pick the music.")
+    }
 }
 
 /**
- * "Dengar bersama": one phone hosts, friends join with a 6-letter code and hear the same song
- * at the same moment. Each phone streams the music itself; only small "what's playing and
- * where" messages go through a relay ([RELAY], ntfy.sh's free pub/sub), on a topic named
- * after the code. The host sends a message only when something changes (song, play/pause,
- * seek), so a whole evening is a few dozen messages.
+ * "Dengar bersama": one device opens a session, friends join with a 6-letter code, and all hear
+ * the same song at the same moment. Everyone can change songs, pause, seek and fill the queue.
+ *
+ * Each device streams the music itself; only small messages go through a relay ([RELAY], ntfy.sh's
+ * free pub/sub), on a topic named after the code. They are sent when something changes, so a whole
+ * evening is some dozens of messages. See [TogetherHost] and [TogetherGuest].
+ *
+ * Main thread only.
  */
 class ListenTogether(
     http: OkHttpClient,
-    /** Spotify-imported songs are sent as the exact YouTube recording the host hears. */
+    relayUrl: String = RELAY,
+    private val now: () -> Long = System::currentTimeMillis,
+    /** The player a session keeps, also when the app's screen is closed (phone); Windows has just one. */
+    private val keepPlayer: (PlayerController) -> PlayerController = { it },
+    private val dropPlayer: (PlayerController) -> Unit = {},
+    /** The music plays on this device during a session, not on a linked one. */
+    private val beforeStart: () -> Unit = {},
     private val videoIdOf: (Track) -> String?,
 ) {
-    // Long-lived stream: no read timeout (ntfy sends keep-alives about every 45 s).
-    private val http = http.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build()
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val relay = TogetherRelay(http, relayUrl)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
-    private val me = randomId(10)
+    private var host: TogetherHost? = null
+    private var guest: TogetherGuest? = null
+    private var player: TogetherPlayer? = null
+    private var me = ""
 
     private val _state = MutableStateFlow<TogetherState>(TogetherState.Idle)
     val state: StateFlow<TogetherState> = _state.asStateFlow()
 
-    // ---- Host ------------------------------------------------------------------------
+    private val _events = MutableSharedFlow<TogetherEvent>(extraBufferCapacity = 8)
+    val events: SharedFlow<TogetherEvent> = _events.asSharedFlow()
 
-    fun host(player: PlayerController) {
+    // ---- What the UI calls -----------------------------------------------------------------
+
+    fun host(p: PlayerController) = host(ControllerPlayer(keepPlayer(p), dropPlayer))
+    fun join(code: String, p: PlayerController) = join(code, ControllerPlayer(keepPlayer(p), dropPlayer))
+
+    internal fun host(p: TogetherPlayer, code: String = randomId(6)) {
         stop()
-        val code = randomId(6)
+        beforeStart()
+        me = randomId(10); player = p
         _state.value = TogetherState.Hosting(code, 0)
-        job = scope.launch {
-            val listeners = HashSet<String>()
-            // Friends say hello when they join: count them.
-            launch {
-                follow(code, sinceId = null) { msg ->
-                    if (msg.type == "hello" && msg.from != null && msg.from != me && listeners.add(msg.from)) {
-                        _state.value = TogetherState.Hosting(code, listeners.size)
-                    }
-                }
-            }
-            // Something changed (new song, play/pause): tell everyone.
-            launch {
-                player.ui.map { it.track?.id to it.isPlaying }.distinctUntilChanged().collect {
-                    publishState(code, player)
-                }
-            }
-            // Seeks: the position jumped away from where it should be.
-            var lastPos = player.currentPositionMs()
-            var lastAt = System.currentTimeMillis()
-            while (isActive) {
-                delay(1000)
-                val now = System.currentTimeMillis()
-                val pos = player.currentPositionMs()
-                val expected = if (player.ui.value.isPlaying) lastPos + (now - lastAt) else lastPos
-                if (kotlin.math.abs(pos - expected) > 2500) publishState(code, player)
-                lastPos = pos; lastAt = now
-            }
-        }
+        fun change(f: (TogetherState.Hosting) -> TogetherState.Hosting) { (_state.value as? TogetherState.Hosting)?.takeIf { it.code == code }?.let { _state.value = f(it) } }
+        val h = TogetherHost(relay, topic(code), me, p, now, videoIdOf, { n -> change { it.copy(listeners = n) } }, { on -> change { it.copy(connected = on) } }, { _events.tryEmit(it) })
+        host = h
+        job = scope.launch { h.run() }
     }
 
-    private suspend fun publishState(code: String, player: PlayerController) {
-        val ui = player.ui.value
-        val track = ui.track?.let { t ->
-            if (t.isYouTube) t else videoIdOf(t)?.let { vid -> t.copy(id = Track.YT + vid) } ?: t
-        }
-        publish(code, TogetherMessage(type = "state", track = track, playing = ui.isPlaying,
-            positionMs = player.currentPositionMs(), sentAt = System.currentTimeMillis(), from = me))
-    }
-
-    // ---- Listener --------------------------------------------------------------------
-
-    fun join(rawCode: String, player: PlayerController) {
+    internal fun join(rawCode: String, p: TogetherPlayer) {
         stop()
+        beforeStart()
         val code = normalize(rawCode)
+        me = randomId(10); player = p
         _state.value = TogetherState.Listening(code, null, connected = false)
-        job = scope.launch {
-            publish(code, TogetherMessage(type = "hello", from = me, sentAt = System.currentTimeMillis()))
-            // Catch up with what the host is playing right now, then follow live.
-            var lastId: String? = null
-            val history = withContext(Dispatchers.IO) { runCatching { poll(code) }.getOrDefault(emptyList()) }
-            history.lastOrNull { it.second.type == "state" || it.second.type == "end" }?.let { (id, msg) ->
-                lastId = id
-                apply(code, msg, player)
-            } ?: run { lastId = history.lastOrNull()?.first }
-            if (_state.value is TogetherState.Ended) return@launch
-            follow(code, sinceId = lastId) { msg -> apply(code, msg, player) }
+        val mine = me
+        val g = TogetherGuest(relay, topic(code), code, me, p, now, { if (me == mine) _state.value = it }, { _events.tryEmit(it) }, ::changed) { why ->
+            if (me == mine) { stop(); _state.value = TogetherState.Ended(why) }
         }
+        guest = g
+        job = scope.launch { g.run() }
     }
 
-    private suspend fun apply(code: String, msg: TogetherMessage, player: PlayerController) {
-        if (msg.from == me) return
-        when (msg.type) {
-            "end" -> { stop(); _state.value = TogetherState.Ended(byHost = true) }
-            "state" -> {
-                val track = msg.track ?: return
-                _state.value = TogetherState.Listening(code, track, connected = true)
-                fun target() = msg.positionMs + if (msg.playing) (System.currentTimeMillis() - msg.sentAt).coerceAtLeast(0) else 0
-                if (player.ui.value.track?.id != track.id) {
-                    player.play(listOf(track))
-                    // Wait for the song to load, then jump to where the host is.
-                    withTimeoutOrNull(20_000) { while (player.ui.value.track?.id != track.id || player.ui.value.isBuffering) delay(200) }
-                    player.seekTo(target())
-                } else if (kotlin.math.abs(player.currentPositionMs() - target()) > 2000) {
-                    player.seekTo(target())
-                }
-                if (msg.playing) player.resume() else player.pause()
-            }
-        }
-    }
-
-    // ---- Both --------------------------------------------------------------------------
-
-    /** Leave (listener) or close the session for everyone (host). */
+    /** Leave (listener) or close the session for everyone (host). The music here goes on. */
     fun stop() {
         val s = _state.value
+        val from = me
+        val p = player
         job?.cancel(); job = null
-        if (s is TogetherState.Hosting) scope.launch { publish(s.code, TogetherMessage(type = "end", from = me, sentAt = System.currentTimeMillis())) }
+        host = null; guest = null; player = null; me = ""
         _state.value = TogetherState.Idle
-    }
-
-    private suspend fun publish(code: String, msg: TogetherMessage) = withContext(Dispatchers.IO) {
-        runCatching {
-            val req = Request.Builder().url("$RELAY/${topic(code)}")
-                .post(json.encodeToString(TogetherMessage.serializer(), msg).toRequestBody("text/plain".toMediaType()))
-                .build()
-            http.newCall(req).execute().close()
+        changed()
+        p?.close()
+        when (s) {
+            is TogetherState.Hosting -> scope.launch { say(s.code, "end", from) }
+            is TogetherState.Listening -> scope.launch { say(s.code, "bye", from) }
+            else -> Unit
         }
     }
 
-    /** Messages already on the relay for this session (oldest first): (message id, message). */
-    private fun poll(code: String): List<Pair<String, TogetherMessage>> {
-        val req = Request.Builder().url("$RELAY/${topic(code)}/json?poll=1&since=all").build()
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return emptyList()
-            return resp.body!!.string().lineSequence().mapNotNull(::parseLine).toList()
+    /** The app closes: tells the others, but doesn't hold it up for long. */
+    fun closing() {
+        val (code, type) = when (val s = _state.value) {
+            is TogetherState.Hosting -> s.code to "end"
+            is TogetherState.Listening -> s.code to "bye"
+            else -> return
+        }
+        val from = me
+        job?.cancel()
+        Thread { runCatching { runBlocking { relay.post(topic(code), TogetherMessage(v = 2, type = type, from = from, sentAt = now())) } } }
+            .apply { isDaemon = true; start(); join(1_500) }
+    }
+
+    private suspend fun say(code: String, type: String, from: String) {
+        repeat(3) { n ->
+            if (relay.post(topic(code), TogetherMessage(v = 2, type = type, from = from, sentAt = now())) == Sent.OK) return
+            kotlinx.coroutines.delay(2_000L * (n + 1))
         }
     }
 
-    /** Live messages, reconnecting after network drops (resuming after the last one seen). */
-    private suspend fun follow(code: String, sinceId: String?, onMessage: suspend (TogetherMessage) -> Unit) {
-        var since = sinceId
-        var backoff = 1000L
-        while (true) {
-            try {
-                withContext(Dispatchers.IO) {
-                    // Nothing seen yet: also take the last few seconds, because the relay stores new
-                    // messages about a second late and one could fall between the poll and this stream.
-                    val from = since ?: (System.currentTimeMillis() / 1000 - 10).toString()
-                    val url = "$RELAY/${topic(code)}/json?since=$from"
-                    val call = http.newCall(Request.Builder().url(url).build())
-                    // Leaving closes the connection right away (a blocking read can't see cancellation).
-                    val closeOnCancel = coroutineContext[Job]?.invokeOnCompletion { call.cancel() }
-                    try {
-                        call.execute().use { resp ->
-                            if (!resp.isSuccessful) error("HTTP ${resp.code}")
-                            withContext(Dispatchers.Main) { markConnected(true) }
-                            backoff = 1000L
-                            val source = resp.body!!.source()
-                            while (!source.exhausted()) {
-                                val line = source.readUtf8Line() ?: break
-                                val (id, msg) = parseLine(line) ?: continue
-                                since = id
-                                withContext(Dispatchers.Main) { onMessage(msg) }
-                            }
-                        }
-                    } finally {
-                        closeOnCancel?.dispose()
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                markConnected(false)
-                delay(backoff)
-                backoff = (backoff * 2).coerceAtMost(30_000)
-            }
-        }
-    }
+    // ---- What the player calls when somebody presses something on this device ----------------
 
-    private fun markConnected(connected: Boolean) {
-        val s = _state.value
-        if (s is TogetherState.Listening && s.connected != connected) _state.value = s.copy(connected = connected)
-    }
+    /** The queue here belongs to the session's host: Autoplay adds nothing to it. */
+    val following: Boolean get() = guest?.following == true
+    /** While listening along: the host's shuffle (the queue here is already mixed). */
+    val sharedShuffle: Boolean? get() = guest?.shuffle
 
-    private fun parseLine(line: String) = parseRelayLine(line)
+    /** Players that show [sharedShuffle]; called when it changes. */
+    val watchers = LinkedHashSet<() -> Unit>()
+    private fun changed() = watchers.toList().forEach { it() }
+
+    /** Play, pause, next, previous, seek or repeat. [moved]: another song or place in the song. */
+    fun touched(moved: Boolean) { guest?.touched(moved) ?: host?.touched() }
+    /** True: don't play them here, the session does. */
+    fun plays(songs: List<Track>, first: Int, shuffle: Boolean): Boolean = guest?.plays(songs, first, shuffle) ?: false
+    fun playsNow(track: Track) { guest?.playsNow(track) }
+    fun adds(track: Track) { guest?.adds(track) }
+    fun moves(order: List<Int>) { guest?.moves(order) }
+    fun removes(place: Int) { guest?.removes(place) }
+    /** True: the session does it. */
+    fun shuffles(): Boolean = guest?.shuffles() ?: false
 
     companion object {
         const val RELAY = "https://ntfy.sh"
-        private val relayJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-
-        fun encode(msg: TogetherMessage): String = relayJson.encodeToString(TogetherMessage.serializer(), msg)
-
-        /** One line of the relay's JSON stream -> (message id, message); keep-alives and other events -> null. */
-        fun parseRelayLine(line: String): Pair<String, TogetherMessage>? = runCatching {
-            val o = relayJson.parseToJsonElement(line).jsonObject
-            if (o["event"]?.jsonPrimitive?.content != "message") return null
-            val id = o["id"]!!.jsonPrimitive.content
-            id to relayJson.decodeFromString(TogetherMessage.serializer(), o["message"]!!.jsonPrimitive.content)
-        }.getOrNull()
         private const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // no 0/O or 1/I mix-ups
         private val random = SecureRandom()
+
+        fun encode(msg: TogetherMessage): String = TogetherCodec.encode(msg)
+        fun parseRelayLine(line: String): Pair<String, TogetherMessage>? = TogetherRelay.parseLine(line)
 
         fun randomId(length: Int) = buildString { repeat(length) { append(ALPHABET[random.nextInt(ALPHABET.length)]) } }
 

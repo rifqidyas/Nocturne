@@ -1,6 +1,7 @@
 package dev.spooteer
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
@@ -13,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.spooteer.identify.IdentifyService
 import dev.spooteer.playback.PlayerController
 import dev.spooteer.ui.navigation.SpooteerRoot
 import dev.spooteer.ui.theme.SpooteerTheme
@@ -35,6 +37,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (savedInstanceState == null) showAsked(intent)
         setContent {
             val state by container.store.state.collectAsStateWithLifecycle()
             val mode = runCatching { ThemeMode.valueOf(state.settings.themeMode) }.getOrDefault(ThemeMode.SYSTEM)
@@ -48,6 +51,16 @@ class MainActivity : ComponentActivity() {
             }
             SpooteerTheme(state.settings) { SpooteerRoot(player) }
         }
+    }
+
+    /** Opened from the identify icon or its notification: straight to "Kenali musik". */
+    private fun showAsked(intent: Intent?) {
+        intent?.getStringExtra(IdentifyService.EXTRA_OPEN)?.let { container.pendingTab.value = it }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        showAsked(intent)
     }
 
     override fun onStart() {

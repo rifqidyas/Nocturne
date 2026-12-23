@@ -29,6 +29,8 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.spooteer.AppContainer
 import dev.spooteer.MainActivity
+import dev.spooteer.data.account.DayCount
+import dev.spooteer.data.account.SyncDays
 import dev.spooteer.data.local.HeardTimer
 import androidx.media3.datasource.HttpDataSource
 import dev.spooteer.data.source.Trouble
@@ -61,7 +63,12 @@ class PlaybackService : MediaSessionService() {
     private lateinit var autoQueue: AutoQueue
     private lateinit var crossfader: Crossfader
     private val mainListener: Player.Listener by lazy { listener() }
-    private val heard by lazy { HeardTimer(scope) { c.store.markHeard(it) } }
+    private val heard by lazy {
+        HeardTimer(scope, listened = { c.sync.count(DayCount(ms = it)) }) {
+            c.store.markHeard(it)
+            c.sync.count(SyncDays.heardAt(System.currentTimeMillis()))
+        }
+    }
 
     private val audioAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
 
@@ -99,13 +106,16 @@ class PlaybackService : MediaSessionService() {
         })
         crossfader = Crossfader(
             scope,
-            fadeMs = { c.store.state.value.settings.crossfadeSec.coerceIn(0, 10) * 1000L },
+            // Not while listening along: this phone would be in the next song before the others.
+            fadeMs = { if (c.together.following) 0 else c.store.state.value.settings.crossfadeSec.coerceIn(0, 10) * 1000L },
             current = { player },
             build = { buildPlayer(focus = false) },
             attributes = audioAttributes,
             swap = ::swapPlayer,
         )
         crossfader.start()
+        // Music started without the app's screen (headset, notification): it still counts and syncs.
+        c.sync.start()
     }
 
     /** Crossfade: [new] (already playing the next song) takes over the session from [old]. */
@@ -184,6 +194,10 @@ class PlaybackService : MediaSessionService() {
             val action = recovery.onError(item.mediaId, trouble.passes, hasNext = next != C.INDEX_UNSET, notOnYouTube = notOnYouTube, denied = trouble == Trouble.DENIED, refused = trouble.askLess)
             // (A refused lookup is already counted, by the lookup itself.)
             if (action == PlaybackRecovery.Action.WAIT_FOR_NETWORK && trouble.askLess && httpCode(error) != null) c.audio.pause.refused()
+            when {
+                action == PlaybackRecovery.Action.WAIT_FOR_NETWORK && trouble.askLess && recovery.refusedTries == 1 -> c.sync.count(DayCount(r = 1))
+                action == PlaybackRecovery.Action.SKIP || action == PlaybackRecovery.Action.STOP -> c.sync.count(DayCount(s = 1))
+            }
             waitingFor = trouble
             val name = c.findTrack(item.mediaId)?.logName ?: item.mediaId
             when (action) {
@@ -346,6 +360,18 @@ class PlaybackService : MediaSessionService() {
         ): ListenableFuture<MutableList<MediaItem>> =
             Futures.immediateFuture(mediaItems.map(::playable).toMutableList())
 
+        /** Notification, lock screen, headset, car: in "Dengar bersama" these buttons count for everybody too. */
+        @OptIn(UnstableApi::class)
+        @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION") // no other callback says which controller pressed what
+        override fun onPlayerCommandRequest(session: MediaSession, controller: MediaSession.ControllerInfo, playerCommand: Int): Int {
+            if (controller.packageName != packageName || session.isMediaNotificationController(controller)) when (playerCommand) {
+                Player.COMMAND_PLAY_PAUSE -> c.together.touched(moved = false)
+                Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, Player.COMMAND_SEEK_TO_MEDIA_ITEM -> c.together.touched(moved = true)
+            }
+            return super.onPlayerCommandRequest(session, controller, playerCommand)
+        }
+
         /** Nocturne's own screens may also put the queue in order (dragging songs). */
         @OptIn(UnstableApi::class)
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
@@ -401,6 +427,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         stopWaiting()
+        heard.playing(false)
         crossfader.release()
         scope.cancel()
         session?.run { player.release(); release() }

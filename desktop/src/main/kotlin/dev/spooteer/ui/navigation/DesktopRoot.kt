@@ -257,6 +257,7 @@ fun DesktopRoot(player: PlayerController, desktopNav: DesktopNav) {
                         },
                         onHistory = { nav.goTop("history") },
                         onDownloads = { nav.goTop("downloads") },
+                        onTogether = { nav.goTop("together") },
                         onImport = { nav.goTop("import") },
                         onSettings = { nav.goTop("settings") },
                         onShelf = { s -> LibraryFilter.shelf = s; nav.goTop("library") },
@@ -283,6 +284,7 @@ fun DesktopRoot(player: PlayerController, desktopNav: DesktopNav) {
                                 composable("library") { LibraryPage(nav) }
                                 composable("history") { HistoryPage(player, nav) }
                                 composable("downloads") { DownloadsPage(player, nav) }
+                                composable("together") { dev.spooteer.ui.desktop.TogetherPage(player) }
                                 composable("import") { ImportPage(nav) }
                                 composable("settings") { Page { SettingsScreen(nav) } }
                                 composable("log") { Page { dev.spooteer.ui.screens.LogScreen(nav) } }

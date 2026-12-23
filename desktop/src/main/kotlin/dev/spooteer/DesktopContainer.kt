@@ -86,6 +86,9 @@ class AppContainer(private val context: Context) {
         )
     }
 
+    /** "Dengar bersama": same song, same moment, with friends on phones and laptops (join with a code). */
+    val together by lazy { dev.spooteer.data.together.ListenTogether(http, beforeStart = { link.select(null) }) { videoIdOf(it) } }
+
     val legacyYouTubeMusic: YouTubeMusicMetadataProvider by lazy {
         initNewPipe()
         YouTubeMusicMetadataProvider()

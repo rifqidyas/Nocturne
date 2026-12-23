@@ -69,5 +69,11 @@ class PlayerWaitsTest {
         assertEquals(listOf(null, "YouTube menolak jaringan ini, mencoba lagi (1 dari 10)…", "YouTube menolak jaringan ini, mencoba lagi (2 dari 10)…"), seen.toList())
         assertEquals("one question per try", 2, asked.size); assertTrue("${asked[1] - asked[0]}", asked[1] - asked[0] in 9_500..12_000)
         player.pause()
+        // In the day's numbers it is one refused song, not one per try, and nothing was listened to.
+        val sync = DesktopApp.container.sync
+        @Suppress("UNCHECKED_CAST")
+        val counts = sync.javaClass.getDeclaredField("counts").apply { isAccessible = true }.get(sync) as kotlinx.coroutines.channels.Channel<Pair<Long, dev.spooteer.data.account.DayCount>>
+        val counted = generateSequence { counts.tryReceive().getOrNull()?.second }.toList()
+        assertEquals(listOf(dev.spooteer.data.account.DayCount(r = 1)), counted)
     }
 }

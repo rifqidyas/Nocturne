@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Mic
@@ -65,6 +66,7 @@ fun Sidebar(
     onSubmit: (String) -> Unit,
     onHistory: () -> Unit,
     onDownloads: () -> Unit,
+    onTogether: () -> Unit,
     onImport: () -> Unit,
     onSettings: () -> Unit,
     onShelf: (Shelf) -> Unit,
@@ -89,6 +91,7 @@ fun Sidebar(
             NavRow(Icons.Default.Home, tr("Beranda", "Home"), route == "home", onHome)
             NavRow(Icons.Default.History, tr("Riwayat", "History"), route == "history", onHistory)
             NavRow(Icons.Default.FileDownload, tr("Unduhan", "Downloads"), route == "downloads", onDownloads) { DownloadProgress() }
+            NavRow(Icons.Default.Groups, tr("Dengar bersama", "Listen together"), route == "together", onTogether) { TogetherMark() }
             NavRow(Icons.AutoMirrored.Filled.PlaylistAdd, tr("Impor Spotify", "Import Spotify"), route == "import", onImport)
 
             SectionLabel(tr("Pustaka", "Library"))
@@ -156,6 +159,18 @@ private fun NavRow(icon: ImageVector, label: String, selected: Boolean, onClick:
             color = if (selected) Sp.Text else Dk.Dim, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         trailing?.invoke()
     }
+}
+
+/** Next to "Dengar bersama" during a session: how many people listen. */
+@Composable
+private fun TogetherMark() {
+    val state by LocalContext.current.container.together.state.collectAsStateWithLifecycle()
+    val people = when (val s = state) {
+        is dev.spooteer.data.together.TogetherState.Hosting -> s.listeners + 1
+        is dev.spooteer.data.together.TogetherState.Listening -> s.people + 1
+        else -> return
+    }
+    Text(tr("$people orang", if (people == 1) "1 person" else "$people people"), fontSize = 11.sp, color = Sp.Accent)
 }
 
 /** A small ring next to "Unduhan" while songs are downloading. */

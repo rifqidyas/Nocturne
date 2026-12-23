@@ -41,7 +41,15 @@ class AppContainer(private val context: Context) {
     }
 
     /** "Dengar bersama": same song, same moment, on friends' phones (join with a code). */
-    val together by lazy { dev.spooteer.data.together.ListenTogether(http) { videoIdOf(it) } }
+    val together by lazy {
+        dev.spooteer.data.together.ListenTogether(
+            http,
+            // Its own hold on the player: the session goes on when the app's screen is closed or turned.
+            keepPlayer = { dev.spooteer.playback.PlayerController(context.applicationContext).also { it.connect() } },
+            dropPlayer = { it.release() },
+            beforeStart = { link.select(null) },
+        ) { videoIdOf(it) }
+    }
 
     /** "Hubungkan ke Windows": see and control Nocturne on a laptop, and hand the music over. */
     val link by lazy { dev.spooteer.data.connect.DeviceLink(secure, isWindows = false, deviceName = deviceName) }
@@ -144,6 +152,12 @@ class AppContainer(private val context: Context) {
 
     /** "Kenali musik": microphone -> fingerprint -> song. */
     val recognizer by lazy { dev.spooteer.data.recognize.Recognizer(http) }
+
+    /** "Kenali musik" for songs in other apps: what [dev.spooteer.identify.IdentifyService] is doing. */
+    val identify = kotlinx.coroutines.flow.MutableStateFlow<dev.spooteer.data.recognize.IdentifyState>(dev.spooteer.data.recognize.IdentifyState.Off)
+
+    /** A tab to show, asked for from outside the app's screen (the identify icon or its notification). */
+    val pendingTab = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
     /** A query handed to the Search tab from elsewhere (e.g. a recognized song). */
     val pendingSearch = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)

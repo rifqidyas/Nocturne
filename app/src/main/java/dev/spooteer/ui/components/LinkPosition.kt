@@ -49,11 +49,15 @@ fun rememberRemotePeer(localPlaying: Boolean): LinkPeer? {
     return peers.firstOrNull { it.connected && it.state?.track != null && it.state.playing }
 }
 
-/** Says so when the other device didn't do what was asked (the Wi-Fi dropped, the laptop sleeps). Called once, by the root screen. */
+/** Says so when the other device didn't do what was asked (the Wi-Fi dropped, the laptop sleeps), and what friends in "Dengar bersama" change. Called once, by the root screen. */
 @Composable
 fun LinkProblemToasts() {
     val context = LocalContext.current
     val link = context.container.link
+    val together = context.container.together
+    LaunchedEffect(together) {
+        together.events.collect { android.widget.Toast.makeText(context, it.text(), android.widget.Toast.LENGTH_LONG).show() }
+    }
     LaunchedEffect(link) {
         link.problems.collect { p ->
             val text = when (p.kind) {

@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
  *  (b) A playlist/album/search list counts as yours: Autoplay starts after it ends.
  *  (c) Topped up when 5 or fewer are left; songs played this session are never repeated.
  *  (e) Off when the Autoplay setting is off.  (f) Songs only, no official videos.
+ *  (h) Off while listening along ("Dengar bersama"): the queue is the host's, with the host's Autoplay.
  *  (g) Off while Repeat (the whole list) is on: the list starts again after its last song.
  *
  * Runs in the playback service, so it also works with the screen off.
@@ -55,6 +56,7 @@ class AutoQueue(
      * so Autoplay songs already added after the current one are taken out.
      */
     override fun onRepeatModeChanged(repeatMode: Int) {
+        if (c.together.following) return
         if (repeatMode != Player.REPEAT_MODE_ALL) { check(); return }
         after().filter { player.getMediaItemAt(it).isAuto }.sortedDescending().forEach { player.removeMediaItem(it) }
     }
@@ -68,6 +70,7 @@ class AutoQueue(
 
     /** Rule (2): your queued songs replace the Autoplay ones. */
     private fun dropAutoIfUserQueued() {
+        if (c.together.following) return
         val range = after()
         if (range.none { player.getMediaItemAt(it).isUserQueued }) return
         // Highest index first, so removing one doesn't shift the others.
@@ -76,6 +79,7 @@ class AutoQueue(
 
     /** Rules (1), (a), (b), (c), (e). */
     fun check() {
+        if (c.together.following) return
         if (!c.store.state.value.settings.autoplay || player.mediaItemCount == 0) return
         if (player.repeatMode == Player.REPEAT_MODE_ALL) return                 // the list repeats
         val range = after()
@@ -91,7 +95,7 @@ class AutoQueue(
             val songs = runCatching { c.youtubeMusic.similarSongs(seedVideoId, seed.artists.firstOrNull(), exclude) }
                 .getOrDefault(emptyList())
                 .filter { it.id !in exclude }
-            if (songs.isEmpty()) return@launch
+            if (songs.isEmpty() || c.together.following) return@launch
             // The user may have queued something (rule 2) or turned Repeat on while we were fetching.
             if (player.repeatMode == Player.REPEAT_MODE_ALL || after().any { !player.getMediaItemAt(it).isAuto }) return@launch
             songs.forEach { c.trackRegistry[it.id] = it }

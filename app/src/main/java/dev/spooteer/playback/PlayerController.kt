@@ -23,6 +23,8 @@ data class PlayerUi(
     val track: Track? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
+    /** Play was pressed (also while it still loads or waits). */
+    val playWhenReady: Boolean = false,
     val shuffle: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
     val queue: List<Track> = emptyList(),
@@ -56,8 +58,11 @@ class PlayerController(private val context: Context) {
     private val _position = MutableStateFlow(PlayerPosition())
     val position: StateFlow<PlayerPosition> = _position.asStateFlow()
 
+    private val sessionChanged = { publish(rebuildQueue = false) }
+
     fun connect() {
         if (controller != null) return
+        c.together.watchers += sessionChanged
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         future.addListener({
@@ -79,6 +84,7 @@ class PlayerController(private val context: Context) {
     }
 
     fun release() {
+        c.together.watchers -= sessionChanged
         controller?.release()
         controller = null
     }
@@ -114,7 +120,9 @@ class PlayerController(private val context: Context) {
             track = item?.mediaId?.let(c::findTrack),
             isPlaying = mc.isPlaying,
             isBuffering = mc.playbackState == Player.STATE_BUFFERING,
-            shuffle = mc.shuffleModeEnabled,
+            playWhenReady = mc.playWhenReady,
+            // "Dengar bersama": the host mixes the queue, here it is already in that order.
+            shuffle = c.together.sharedShuffle ?: mc.shuffleModeEnabled,
             repeatMode = mc.repeatMode,
             queue = queue,
             queueAuto = auto,
@@ -155,6 +163,7 @@ class PlayerController(private val context: Context) {
         val tracks = all.filterNot { c.store.isUnavailable(it.id) }
         if (tracks.isEmpty()) return
         val first = (if (start != null) tracks.indexOf(start) else 0).coerceAtLeast(0)
+        if (c.together.plays(tracks, first, shuffle)) return
         tracks.forEach { c.trackRegistry[it.id] = it }
         withController { mc ->
             mc.shuffleModeEnabled = shuffle
@@ -170,6 +179,7 @@ class PlayerController(private val context: Context) {
      * service, so yours take their place.
      */
     fun addToQueue(track: Track) {
+        c.together.adds(track)
         c.trackRegistry[track.id] = track
         withController { mc ->
             if (mc.mediaItemCount == 0) {
@@ -193,6 +203,7 @@ class PlayerController(private val context: Context) {
                 android.widget.Toast.LENGTH_LONG).show()
             return
         }
+        c.together.playsNow(track)
         c.trackRegistry[track.id] = track
         withController { mc ->
             if (mc.mediaItemCount == 0) {
@@ -211,15 +222,48 @@ class PlayerController(private val context: Context) {
      * The songs after the current one in a new play order ([order]: queue places, from
      * dragging them in the queue). The service applies it, also with shuffle on.
      */
-    fun moveUpcoming(order: List<Int>) = withController { mc ->
-        mc.sendCustomCommand(
-            androidx.media3.session.SessionCommand(QueueOrder.MOVE, android.os.Bundle.EMPTY),
-            android.os.Bundle().apply { putIntArray(QueueOrder.KEY_ORDER, order.toIntArray()) },
-        )
+    fun moveUpcoming(order: List<Int>) {
+        c.together.moves(order)
+        withController { mc ->
+            mc.sendCustomCommand(
+                androidx.media3.session.SessionCommand(QueueOrder.MOVE, android.os.Bundle.EMPTY),
+                android.os.Bundle().apply { putIntArray(QueueOrder.KEY_ORDER, order.toIntArray()) },
+            )
+        }
+    }
+
+    /**
+     * "Dengar bersama": the queue of the friend who opened the session, in play order. The current
+     * song goes on undisturbed when it is the same one; otherwise [songs][index] starts at [positionMs].
+     */
+    fun follow(songs: List<Track>, auto: List<Boolean>, index: Int, positionMs: Long, play: Boolean) {
+        if (index !in songs.indices) return
+        songs.forEach { c.trackRegistry[it.id] = it }
+        withController { mc ->
+            if (mc.shuffleModeEnabled) mc.shuffleModeEnabled = false
+            val count = mc.mediaItemCount
+            val at = mc.currentMediaItemIndex
+            val items = songs.mapIndexed { i, t -> QueueItems.forTrack(t, auto = auto.getOrNull(i) == true) }
+            when {
+                count == songs.size && songs.indices.all { mc.getMediaItemAt(it).mediaId == songs[it].id } -> if (at != index) mc.seekTo(index, positionMs)
+                count > 0 && mc.currentMediaItem?.mediaId == songs[index].id -> {
+                    if (at + 1 < count) mc.removeMediaItems(at + 1, count)
+                    if (at > 0) mc.removeMediaItems(0, at)
+                    mc.addMediaItems(items.drop(index + 1))
+                    mc.addMediaItems(0, items.take(index))
+                }
+                else -> mc.setMediaItems(items, index, positionMs)
+            }
+            if (mc.playbackState == Player.STATE_IDLE) mc.prepare()
+            mc.playWhenReady = play
+        }
     }
 
     /** Remove one song from the queue (used for single Autoplay songs). */
-    fun removeAt(index: Int) = withController { if (index in 0 until it.mediaItemCount && index != it.currentMediaItemIndex) it.removeMediaItem(index) }
+    fun removeAt(index: Int) {
+        c.together.removes(index)
+        withController { if (index in 0 until it.mediaItemCount && index != it.currentMediaItemIndex) it.removeMediaItem(index) }
+    }
 
     /** Switch the current official video between "Video" and "Lagu" (audio only), keeping the position. */
     fun setVideoMode(enabled: Boolean) = withController { mc ->
@@ -254,10 +298,17 @@ class PlayerController(private val context: Context) {
     }
 
     /** Pauses also while buffering; when stopped by an error (no signal), tapping retries right away. */
-    fun togglePlay() = withController {
+    fun togglePlay() = press(moved = false) {
         if (it.playWhenReady && it.playbackState != Player.STATE_IDLE) it.pause()
         else { if (it.playbackState == Player.STATE_IDLE) it.prepare(); it.play() }
     }
+    /** A button for this player: in "Dengar bersama" everybody follows. [moved]: another song or place in it. */
+    private fun press(moved: Boolean, block: (MediaController) -> Unit) {
+        c.together.touched(moved)
+        withController(block)
+    }
+    /** Play / pause pressed on a linked laptop. */
+    fun pressPlay(play: Boolean) { c.together.touched(moved = false); if (play) resume() else pause() }
     /** Pause only if something plays (e.g. before listening with "Kenali musik"). */
     fun pause() { controller?.takeIf { it.playWhenReady }?.pause() }
     /** Play if paused (does nothing while already playing). */
@@ -269,20 +320,24 @@ class PlayerController(private val context: Context) {
     }
     /** Exact position right now (the [position] flow only ticks while the UI shows progress). */
     fun currentPositionMs(): Long = controller?.currentPosition ?: _position.value.positionMs
-    fun next() = withController { it.seekToNext() }
+    fun next() = press(moved = true) { it.seekToNext() }
     /** The button: back to the start of the song first, then to the song before it. */
-    fun previous() = withController { it.seekToPrevious() }
+    fun previous() = press(moved = true) { it.seekToPrevious() }
     /** Swiping shows the song before this one, so it always goes there. */
-    fun previousSong() = withController { it.seekToPreviousMediaItem() }
-    fun seekTo(ms: Long) = withController { it.seekTo(ms); _position.value = _position.value.copy(positionMs = ms) }
-    fun skipToIndex(i: Int) = withController { it.seekTo(i, 0) }
-    fun toggleShuffle() = withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }
-    /** Shuffle on, for a queue handed over in its shuffled order: the songs keep that order. */
-    fun shuffleAsIs() = withController {
-        it.sendCustomCommand(androidx.media3.session.SessionCommand(QueueOrder.KEEP, android.os.Bundle.EMPTY), android.os.Bundle.EMPTY)
+    fun previousSong() = press(moved = true) { it.seekToPreviousMediaItem() }
+    fun seekTo(ms: Long) = press(moved = true) { it.seekTo(ms); _position.value = _position.value.copy(positionMs = ms) }
+    fun skipToIndex(i: Int) = press(moved = true) { it.seekTo(i, 0) }
+    fun toggleShuffle() {
+        if (c.together.shuffles()) return
+        withController { it.shuffleModeEnabled = !it.shuffleModeEnabled }
     }
-    fun setRepeat(mode: Int) = withController { it.repeatMode = mode }
-    fun cycleRepeat() = withController {
+    /** Shuffle on, for a queue handed over in its shuffled order: the songs keep that order. */
+    fun shuffleAsIs() {
+        if (c.together.following) return
+        withController { it.sendCustomCommand(androidx.media3.session.SessionCommand(QueueOrder.KEEP, android.os.Bundle.EMPTY), android.os.Bundle.EMPTY) }
+    }
+    fun setRepeat(mode: Int) = press(moved = false) { it.repeatMode = mode }
+    fun cycleRepeat() = press(moved = false) {
         it.repeatMode = when (it.repeatMode) {
             Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
             Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE

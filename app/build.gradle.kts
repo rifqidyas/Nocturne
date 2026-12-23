@@ -33,8 +33,8 @@ android {
         applicationId = "dev.nocturne.music"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "2.0.0"
+        versionCode = 13
+        versionName = "2.1.0"
         // GitHub repo whose Releases the in-app updater checks ("owner/name").
         buildConfigField("String", "UPDATE_REPO", "\"rifqidyas/Nocturne\"")
         buildConfigField("String", "FIREBASE_API_KEY", firebase("apiKey"))
@@ -94,7 +94,7 @@ dependencies {
 
     // "Hubungkan laptop": scans the QR code shown by Nocturne on Windows (camera + ZXing, no Google services).
     implementation("com.journeyapps:zxing-android-embedded:4.3.0") { isTransitive = false }
-    implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.zxing:core:3.6.0")
     // Drag and drop to put the queue and playlists in order (Android and Windows).
     implementation("sh.calvin.reorderable:reorderable:3.1.0")
 
@@ -110,8 +110,8 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.activity:activity-compose:1.12.4")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
     implementation("androidx.navigation:navigation-compose:2.9.8")
     implementation("androidx.browser:browser:1.10.0") // Custom Tabs for Spotify login
     // "Masuk dengan Google" for the Nocturne account (Google's own account sheet).
@@ -127,7 +127,7 @@ dependencies {
     implementation("androidx.media3:media3-database:$media3")
 
     // Networking & JSON
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 

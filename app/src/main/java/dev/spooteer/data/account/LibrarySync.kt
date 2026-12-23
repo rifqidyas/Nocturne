@@ -13,6 +13,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -70,6 +71,13 @@ private data class SyncFile(
     val settings: SyncSettings? = null,
     /** Last time everything was fetched (once a day, a safety net for the "since" queries). */
     val fullAt: Long = 0,
+    /** Listening per day on this device (SyncDays), and which days the account doesn't have yet. */
+    val days: Map<String, DayCount> = emptyMap(),
+    val unsentDays: Set<String> = emptySet(),
+    /** Under which key this device's days are kept: new with every fresh copy, so none is overwritten. */
+    val counter: String? = null,
+    /** The day old days were last deleted from the account. */
+    val cleanedOn: String? = null,
 )
 
 /**
@@ -123,6 +131,17 @@ class LibrarySync(
     private var listener: Job? = null
     @Volatile private var activeUid: String? = null
 
+    /** Listening to add to this device's day, with when it was. Waits here until syncing has started. */
+    private val counts = Channel<Pair<Long, DayCount>>(500, BufferOverflow.DROP_OLDEST)
+    /** Signed in or not is known (from then on nothing is counted without an account). */
+    @Volatile private var accountKnown = false
+
+    /** Adds to today's numbers (songs heard, time played, songs that couldn't play). */
+    fun count(what: DayCount, at: Long = System.currentTimeMillis()) {
+        if (accountKnown && activeUid == null) return
+        counts.trySend(at to what)
+    }
+
     /** Starts following the account (call once; it runs for the app's lifetime). */
     fun start() {
         if (started) return
@@ -132,9 +151,11 @@ class LibrarySync(
             _photo.value = runCatching { if (photoFile.exists()) photoFile.readBytes() else null }.getOrNull()
             account.state.collect { st ->
                 val uid = (st as? AccountState.SignedIn)?.uid
-                if (uid == activeUid) return@collect
+                if (uid == null) while (counts.tryReceive().isSuccess) Unit
+                if (uid == activeUid) { accountKnown = true; return@collect }
                 session?.cancel(); listener?.cancel()
                 activeUid = uid
+                accountKnown = true
                 // Another account (or none): this account's photo doesn't stay on the device.
                 if (uid == null || (data.uid != null && data.uid != uid)) storePhoto(null)
                 if (uid == null) { _status.value = SyncStatus.Off; return@collect }
@@ -186,6 +207,19 @@ class LibrarySync(
     private suspend fun run(uid: String) = coroutineScope {
         mutex.withLock {
             if (data.uid != uid) { data = SyncFile(uid = uid); save() }
+        }
+        // Listening on this device, added to its day.
+        launch {
+            for ((at, what) in counts) mutex.withLock {
+                if (data.uid != uid) return@withLock
+                val day = SyncDays.dayOf(at)
+                data = data.copy(
+                    days = data.days + (day to (data.days[day] ?: DayCount()).plus(what)),
+                    unsentDays = data.unsentDays + day,
+                    counter = data.counter ?: UUID.randomUUID().toString().take(8),
+                )
+                saveSoon()
+            }
         }
         // Record changes made here as they happen (also offline), then send them.
         launch {
@@ -387,11 +421,41 @@ class LibrarySync(
             data = data.copy(lastSyncAt = System.currentTimeMillis())
             save()
         }
+        // Another device may have sent something between our fetch and our upload, and "stamp" then
+        // only says it was us: look once more (with nothing left to send, it ends there).
+        if (toSend.isNotEmpty()) kick.trySend(Unit)
         // Not worth a failed sync: tried again next time. Only while the account is in use
         // (deleted on another device meanwhile: nothing is put back; the rules refuse it too).
         if (db.get(uid, "stamp") is kotlinx.serialization.json.JsonNull) return
+        runCatching { sendDays(uid) }.onFailure { if (it is CancellationException) throw it }
         runCatching { syncProfile(uid) }.onFailure { if (it is CancellationException) throw it }
         reportDevice(uid)
+    }
+
+    /**
+     * This device's listening per day. On its own and without touching "stamp": other devices don't
+     * need it, and if it is refused the library still syncs.
+     */
+    private suspend fun sendDays(uid: String) {
+        val today = SyncDays.dayOf(System.currentTimeMillis())
+        val d = mutex.withLock { data }
+        val key = d.counter ?: return
+        val send = d.days.filterKeys { it in d.unsentDays }
+        if (send.isEmpty()) return
+        val clean = d.cleanedOn != today
+        db.update(uid, buildJsonObject {
+            for ((day, count) in send) put(SyncDays.path(day, key), JsonObject(
+                json.encodeToJsonElement(count).jsonObject + mapOf("p" to JsonPrimitive(device.platform.take(20)), "u" to buildJsonObject { put(".sv", "timestamp") }),
+            ))
+            if (clean) for (path in SyncDays.expired(today)) put(path, kotlinx.serialization.json.JsonNull)
+        })
+        mutex.withLock {
+            if (data.uid != uid || data.counter != key) return
+            // Unless more was played meanwhile (then it goes in the next round).
+            val unsent = data.unsentDays.filterTo(HashSet()) { data.days[it] != send[it] }
+            data = data.copy(unsentDays = unsent, days = SyncDays.kept(data.days, unsent, today), cleanedOn = today)
+            save()
+        }
     }
 
     /** Upload batches: at most 200 nodes and about 1 MB each (big playlists on a slow phone). */

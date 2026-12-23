@@ -96,6 +96,7 @@ import dev.spooteer.ui.screens.MiniPlayer
 import dev.spooteer.ui.screens.NowPlayingScreen
 import dev.spooteer.ui.screens.SearchScreen
 import dev.spooteer.ui.screens.SettingsScreen
+import dev.spooteer.ui.screens.goToTab
 import dev.spooteer.ui.theme.ForceDarkColors
 import dev.spooteer.ui.theme.Sp
 import kotlinx.coroutines.delay
@@ -225,6 +226,14 @@ fun SpooteerRoot(player: PlayerController) {
                 initialVelocity = velocityPx / heightPx,
             )
         }
+    }
+    val pendingTab = androidx.compose.ui.platform.LocalContext.current.container.pendingTab
+    val asked by pendingTab.collectAsStateWithLifecycle()
+    LaunchedEffect(asked) {
+        val route = asked?.takeIf { it in tabRoutes } ?: return@LaunchedEffect
+        pendingTab.value = null
+        setOpen(false)
+        nav.goToTab(route)
     }
     fun dragSheet(deltaPx: Float) { scope.launch { sheet.snapTo((sheet.value + deltaPx / heightPx).coerceIn(0f, 1f)) } }
     fun releaseSheet(velocityPx: Float) {

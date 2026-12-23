@@ -3,9 +3,13 @@ package dev.spooteer.ui.screens
 import dev.spooteer.data.log.LogArea
 import dev.spooteer.data.log.AppLog
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -76,9 +80,11 @@ import dev.spooteer.data.recognize.RecognizerBusy
 import dev.spooteer.data.recognize.SongHearing
 import dev.spooteer.data.ytmusic.SearchFilter
 import dev.spooteer.i18n.tr
+import dev.spooteer.identify.IdentifyService
 import dev.spooteer.playback.PlayerController
 import dev.spooteer.ui.components.CoverArt
 import dev.spooteer.ui.components.Dim
+import dev.spooteer.ui.components.IdentifyElsewhereCard
 import dev.spooteer.ui.components.pressScale
 import dev.spooteer.ui.theme.Sp
 import kotlinx.coroutines.Job
@@ -151,6 +157,46 @@ fun RecognizeScreen(player: PlayerController, nav: NavHostController) {
         else askMic.launch(Manifest.permission.RECORD_AUDIO)
     }
 
+    // ---- Songs in other apps: icon on top of them, microphone, then Android's question about their sound.
+    val elsewhere by c.identify.collectAsStateWithLifecycle()
+    fun goElsewhere(answer: Intent?) {
+        job?.cancel(); if (state == Listen.Listening) state = Listen.Idle
+        player.pause()
+        IdentifyService.start(context, answer)
+        Toast.makeText(context, tr("Buka aplikasi yang memutar lagunya", "Open the app that plays the song"), Toast.LENGTH_LONG).show()
+        // Back to the app you came from.
+        activityOf(context)?.moveTaskToBack(true)
+    }
+    val askSound = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r -> goElsewhere(r.data.takeIf { r.resultCode == Activity.RESULT_OK }) }
+    fun afterMic() {
+        val screens = context.getSystemService(MediaProjectionManager::class.java)
+        val question = when {
+            screens == null || Build.VERSION.SDK_INT < 29 -> null
+            // The whole phone, not one app: the song may play in any of them.
+            Build.VERSION.SDK_INT >= 34 -> screens.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+            else -> screens.createScreenCaptureIntent()
+        }
+        if (question == null || runCatching { askSound.launch(question) }.isFailure) goElsewhere(null)
+    }
+    val askMicElsewhere = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        micBlocked = !granted && activityOf(context)?.let { !androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(it, Manifest.permission.RECORD_AUDIO) } == true
+        if (granted) afterMic()
+        else Toast.makeText(context, tr("Izin mikrofon dibutuhkan untuk mengenali lagu", "Microphone permission is needed to recognize songs"), Toast.LENGTH_LONG).show()
+    }
+    fun afterIcon() {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) afterMic()
+        else askMicElsewhere.launch(Manifest.permission.RECORD_AUDIO)
+    }
+    val askIcon = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (IdentifyService.canShowIcon(context)) afterIcon()
+        else Toast.makeText(context, tr("Izinkan Nocturne tampil di atas aplikasi lain, supaya ikonnya terlihat", "Allow Nocturne to show on top of other apps, so its icon can be seen"), Toast.LENGTH_LONG).show()
+    }
+    fun startElsewhere() {
+        if (IdentifyService.canShowIcon(context)) { afterIcon(); return }
+        val page = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.fromParts("package", context.packageName, null))
+        if (runCatching { askIcon.launch(page) }.isFailure) afterIcon()
+    }
+
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChromePadding)) {
         item(key = "title") {
             Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = Dim.ScreenPad, end = Dim.ScreenPad, top = 16.dp)) {
@@ -190,6 +236,10 @@ fun RecognizeScreen(player: PlayerController, nav: NavHostController) {
                 c.pendingSearch.value = "${found.song.title} ${found.song.artist}"
                 nav.goToTab("search")
             }) }
+        }
+        item(key = "elsewhere") {
+            IdentifyElsewhereCard(elsewhere, onStart = ::startElsewhere, onStop = { IdentifyService.stop(context) },
+                Modifier.padding(start = Dim.ScreenPad, end = Dim.ScreenPad, bottom = 12.dp))
         }
         if (past.isNotEmpty()) item(key = "past-title") {
             Text(tr("Hasil sebelumnya", "Earlier results"), style = MaterialTheme.typography.titleLarge,
@@ -264,7 +314,7 @@ private fun ResultCard(song: RecognizedSong, onPlay: () -> Unit, onSearch: () ->
 }
 
 /** Plays the recognized song from YouTube Music (best song result for its title and artist). */
-private fun playSong(context: android.content.Context, player: PlayerController, song: RecognizedSong) {
+internal fun playSong(context: android.content.Context, player: PlayerController, song: RecognizedSong) {
     val c = context.container
     Toast.makeText(context, tr("Mencari \"${song.title}\"…", "Finding \"${song.title}\"…"), Toast.LENGTH_SHORT).show()
     c.appScope.launch {

@@ -82,6 +82,18 @@ class RecommenderTest {
         assertEquals("the phone's songs count as recently played here", phonePlays.keys, Taste.recentSongs(state).map { it.id }.toSet())
     }
 
+    /** With only a few songs, the mix and "played lately" must not start from the same ones: the second would be empty. */
+    @Test fun aFewSongsAlwaysGiveBothMixes() = runBlocking {
+        val both = listOf(tr("Mix untukmu", "Your mix"), tr("Dari yang baru kamu dengar", "From what you played lately"))
+        val without = (1..60).count {
+            now += 6 * hour
+            val played = plays(sp("a", "Feast") to 9, sp("b", "Feast") to 8, sp("c", "Barasuara") to 7, sp("d", "Barasuara") to 6, sp("e", "Reality Club") to 6, sp("f", "Reality Club") to 5)
+            state = LocalState(plays = played, playHistory = played.values.map { HistoryEntry(it.track, now - hour) })
+            !titles(recommender().forYou("id")).containsAll(both)
+        }
+        assertEquals("times one was missing", 0, without)
+    }
+
     @Test fun songsYouHaveAreNotRecommendedInAnotherVersion() = runBlocking {
         state = laptop.copy(playlists = listOf(LocalPlaylist("p", "Santai", "Spotify", (1..6).map { sp("s$it", "Sheila On 7", "Lagu $it (Remastered)") })))
         extra = listOf(Track("yt:other", "Lagu 3", listOf("Sheila On 7")), yt("1", "Tulus"))

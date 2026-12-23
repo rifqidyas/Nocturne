@@ -219,7 +219,7 @@ private fun LoginDialog(account: NocturneAccount, onDone: () -> Unit) {
                         label = { Text(tr("Nama pengguna", "Name")) },
                         isError = nameProblem != null,
                         supportingText = { Text(nameProblem ?: tr("2–30 karakter: huruf, angka, spasi, . _ - '", "2–30 characters: letters, numbers, spaces, . _ - '")) },
-                        colors = fieldColors, modifier = Modifier.fillMaxWidth(),
+                        colors = fieldColors, modifier = Modifier.fillMaxWidth().textEntry(),
                     )
                     Spacer(Modifier.height(8.dp))
                 }
@@ -227,7 +227,7 @@ private fun LoginDialog(account: NocturneAccount, onDone: () -> Unit) {
                     email, { email = it; error = null }, singleLine = true, enabled = !busy,
                     label = { Text("Email") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    colors = fieldColors, modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors, modifier = Modifier.fillMaxWidth().textEntry(),
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
@@ -244,7 +244,7 @@ private fun LoginDialog(account: NocturneAccount, onDone: () -> Unit) {
                             )
                         }
                     },
-                    colors = fieldColors, modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors, modifier = Modifier.fillMaxWidth().textEntry(),
                 )
                 if (!signUp) TextButton(
                     onClick = {
@@ -296,8 +296,8 @@ private fun LoginDialog(account: NocturneAccount, onDone: () -> Unit) {
                 }
                 Text(
                     tr(
-                        "Playlist, lagu disukai, dan riwayat putar di perangkat ini digabung ke akun Anda. Tema, warna, dan pengaturan lainnya ikut disimpan, terpisah untuk HP dan Windows. Nama dan versi Nocturne perangkat ini juga dicatat.",
-                        "Playlists, liked songs and play history on this device are merged into your account. Theme, colours and other settings are kept too, separately for phone and Windows. This device's name and Nocturne version are noted too.",
+                        "Playlist, lagu disukai, dan riwayat putar di perangkat ini digabung ke akun Anda. Tema, warna, dan pengaturan lainnya ikut disimpan, terpisah untuk HP dan Windows. Nama dan versi Nocturne perangkat ini juga dicatat, begitu pula jumlah lagu dan waktu mendengarkan per hari. Pengelola Nocturne bisa melihat data ini.",
+                        "Playlists, liked songs and play history on this device are merged into your account. Theme, colours and other settings are kept too, separately for phone and Windows. This device's name and Nocturne version are noted too, and so are the number of songs and the listening time per day. Nocturne's maintainer can see this data.",
                     ),
                     style = MaterialTheme.typography.bodySmall, color = Sp.TextMuted,
                 )
@@ -442,7 +442,7 @@ private fun EditProfileDialog(user: AccountState.SignedIn, photo: ByteArray?, sy
                     label = { Text(tr("Nama pengguna", "Name")) },
                     isError = nameProblem != null,
                     supportingText = if (changed) ({ Text(nameProblem ?: tr("2–30 karakter: huruf, angka, spasi, . _ - '", "2–30 characters: letters, numbers, spaces, . _ - '")) }) else null,
-                    colors = fieldColors, modifier = Modifier.fillMaxWidth(),
+                    colors = fieldColors, modifier = Modifier.fillMaxWidth().textEntry(),
                 )
                 Text(
                     user.email.orEmpty(), style = MaterialTheme.typography.bodySmall, color = Sp.TextMuted,

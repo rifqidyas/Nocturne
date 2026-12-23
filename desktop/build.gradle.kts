@@ -9,7 +9,7 @@ plugins {
 }
 
 /** Same version as the Android app (app/build.gradle.kts). */
-val nocturneVersion = "2.0.0"
+val nocturneVersion = "2.1.0"
 
 /**
  * The Android app's sources that run unchanged on Windows (data layer, most screens).
@@ -23,8 +23,8 @@ val sharedAndroidOnly = listOf(
     "dev/spooteer/playback/**",
     "dev/spooteer/download/**",
     "dev/spooteer/data/recognize/MicListener.kt",
-    // "Dengar bareng" is not part of the Windows app (DesktopTogether.kt hides the Home button).
-    "dev/spooteer/data/together/**",
+    "dev/spooteer/identify/**",
+    // The phone's "Dengar bersama" screen; Windows has TogetherPage.kt.
     "dev/spooteer/ui/screens/ListenTogetherScreen.kt",
     // Phone side of "Hubungkan perangkat" (QR scanner, remote player); Windows has LinkUi.kt.
     "dev/spooteer/ui/screens/PhoneLink.kt",
@@ -99,18 +99,18 @@ kotlin {
     jvmToolchain(21)
 }
 
-val javafx = "21.0.10"
+val javafx = "21.0.13.1"
 
 dependencies {
     implementation(compose.desktop.windows_x64)
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)
     implementation(compose.components.resources)
-    implementation("org.jetbrains.androidx.navigation:navigation-compose:2.9.1")
-    implementation("org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose:2.9.6")
-    implementation("org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose:2.9.6")
+    implementation("org.jetbrains.androidx.navigation:navigation-compose:2.9.2")
+    implementation("org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
+    implementation("org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
 
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.squareup.okhttp3:okhttp:4.12.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
     implementation("io.coil-kt.coil3:coil-compose:3.3.0")
@@ -121,7 +121,7 @@ dependencies {
     // Secrets encrypted with the Windows account (DPAPI).
     implementation("net.java.dev.jna:jna-platform:5.19.1")
     // QR code for "Hubungkan HP" (drawn by the app; encoding only).
-    implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.zxing:core:3.6.0")
     // Drag and drop to put the queue and playlists in order (Android and Windows).
     implementation("sh.calvin.reorderable:reorderable:3.1.0")
     // Title bar drawn by the app (JetBrains Runtime API; Compose already brings this version).

@@ -92,12 +92,18 @@ class Recommender(
             async { withTimeoutOrNull(TIMEOUT_MS) { runCatching { artistPage(a) }.getOrNull() } }
         }
         // Mix from three of your most listened songs; a radio for two or three of your artists.
-        val mix = async { radio(pick(usable(p.songs).take(12), 3, random), p.known, limit = 24, perArtist = 3) }
-        val lately = async { radio(pick(usable(p.lately).take(10), 3, random), p.known, limit = 16, perArtist = 3) }
-        val byArtist = pick(topArtists, 3, random).map { a -> async { a to radio(pick(usable(a.songs).take(6), 2, random), p.known, limit = 15) } }
+        // Everything is picked before the parallel part: [random] isn't made for several threads.
+        val mixSeeds = pick(usable(p.songs).take(12), 3, random)
+        // Other songs than the mix starts from: the same ones would give the same songs, and none twice.
+        val latelySeeds = usable(p.lately).take(10).let { all -> pick(all.filter { it !in mixSeeds }.ifEmpty { all }, 3, random) }
+        val artistSeeds = pick(topArtists, 3, random).map { a -> a to pick(usable(a.songs).take(6), 2, random) }
+        val mix = async { radio(mixSeeds, p.known, limit = 24, perArtist = 3) }
+        val lately = async { radio(latelySeeds, p.known, limit = 16, perArtist = 3) }
+        val byArtist = artistSeeds.map { (a, seeds) -> async { a to radio(seeds, p.known, limit = 15) } }
         // One of your playlists, another one next time.
         val playlist = state().playlists.filter { it.tracks.size >= 5 }.let { if (it.isEmpty()) null else it[random.nextInt(it.size)] }
-        val likePlaylist = async { playlist?.let { radio(usable(it.tracks).filterNot { t -> t.video }.shuffled(random).take(3), p.known, limit = 16, perArtist = 3) }.orEmpty() }
+        val playlistSeeds = playlist?.let { usable(it.tracks).filterNot { t -> t.video }.shuffled(random).take(3) }.orEmpty()
+        val likePlaylist = async { radio(playlistSeeds, p.known, limit = 16, perArtist = 3) }
 
         val pageResults = pages.awaitAll()
         val mixSongs = mix.await()

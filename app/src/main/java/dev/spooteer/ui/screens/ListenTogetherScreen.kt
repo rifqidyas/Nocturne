@@ -57,6 +57,7 @@ import androidx.navigation.NavHostController
 import dev.spooteer.container
 import dev.spooteer.data.together.ListenTogether
 import dev.spooteer.data.together.TogetherState
+import dev.spooteer.data.together.TogetherTexts
 import dev.spooteer.i18n.tr
 import dev.spooteer.playback.PlayerController
 import dev.spooteer.ui.components.CoverArt
@@ -100,15 +101,14 @@ fun ListenTogetherScreen(player: PlayerController, nav: NavHostController) {
                 is TogetherState.Listening -> ListeningCard(s) { together.stop() }
                 else -> {
                     if (s is TogetherState.Ended) {
-                        Text(tr("Sesi sudah diakhiri oleh pembuatnya.", "The host ended the session."),
-                            color = Sp.TextDim, modifier = Modifier.padding(bottom = 12.dp))
+                        Text(TogetherTexts.of(s.why), color = Sp.Text, modifier = Modifier.padding(bottom = 12.dp))
                     }
                     // Start a session.
                     Card {
                         Text(tr("Buat sesi", "Start a session"), style = MaterialTheme.typography.titleMedium)
                         Text(
-                            tr("Teman yang bergabung akan mendengar lagu yang sama denganmu, di detik yang sama. Kamu yang memilih lagunya.",
-                                "Friends who join hear the same song as you, at the same moment. You pick the music."),
+                            tr("Kamu dan temanmu mendengar lagu yang sama, di detik yang sama. Semua orang di sesi bisa memilih lagu, dari HP atau laptop.",
+                                "You and your friends hear the same song at the same moment. Everyone in the session can pick the music, on a phone or a laptop."),
                             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
                         )
                         Button(
@@ -120,7 +120,7 @@ fun ListenTogetherScreen(player: PlayerController, nav: NavHostController) {
                     // Join with a code.
                     Card {
                         Text(tr("Gabung sesi", "Join a session"), style = MaterialTheme.typography.titleMedium)
-                        Text(tr("Masukkan 6 huruf kode dari temanmu.", "Enter the 6-letter code from your friend."),
+                        Text(tr("Masukkan 6 huruf kode dari temanmu. Lagu yang sedang kamu putar akan diganti.", "Enter the 6-letter code from your friend. It replaces what you are playing."),
                             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
                         val valid = ListenTogether.isValidCode(code)
                         OutlinedTextField(
@@ -141,10 +141,10 @@ fun ListenTogetherScreen(player: PlayerController, nav: NavHostController) {
             }
             Text(
                 tr(
-                    "Musik diputar dari HP masing-masing; yang dikirim hanya info lagu dan posisinya, lewat server relay gratis ntfy.sh. " +
-                        "Siapa pun yang tahu kodenya bisa ikut, jadi bagikan hanya ke teman.",
-                    "Each phone streams the music itself; only the song and its position are shared, through the free ntfy.sh relay. " +
-                        "Anyone with the code can join, so share it only with friends.",
+                    "Musik diputar dari perangkat masing-masing. Yang dikirim hanya info lagu, antrean, dan posisinya, lewat server gratis ntfy.sh. " +
+                        "Siapa pun yang tahu kodenya bisa ikut dan mengganti lagu, jadi bagikan hanya ke teman.",
+                    "Each device streams the music itself. Only the songs, the queue and the position are shared, through the free ntfy.sh server. " +
+                        "Anyone with the code can join and change the music, so share it only with friends.",
                 ),
                 style = MaterialTheme.typography.bodySmall, color = Sp.TextMuted, modifier = Modifier.padding(top = 18.dp),
             )
@@ -165,17 +165,18 @@ private fun HostingCard(s: TogetherState.Hosting, onEnd: () -> Unit) {
                 fontFamily = FontFamily.Monospace, letterSpacing = 4.sp)
             Spacer(Modifier.height(6.dp))
             Text(
-                if (s.listeners == 0) tr("Menunggu teman bergabung…", "Waiting for friends…")
-                else tr("${s.listeners} teman bergabung", "${s.listeners} friends joined"),
+                when {
+                    !s.connected -> tr("Menghubungkan…", "Connecting…")
+                    s.listeners == 0 -> tr("Menunggu teman bergabung…", "Waiting for friends…")
+                    else -> tr("${s.listeners} teman bergabung", if (s.listeners == 1) "1 friend joined" else "${s.listeners} friends joined")
+                },
                 color = Color.White,
             )
             Spacer(Modifier.height(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
                     onClick = {
-                        val text = tr("Dengar bareng aku di Nocturne! Buka Beranda → ikon teman → Gabung, lalu masukkan kode: ${s.code}",
-                            "Listen with me on Nocturne! Open Home → friends icon → Join, and enter the code: ${s.code}")
-                        shareText(context, text)
+                        shareText(context, TogetherTexts.invite(s.code))
                     },
                     shape = CircleShape, colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Sp.AccentDark),
                 ) {
@@ -188,8 +189,8 @@ private fun HostingCard(s: TogetherState.Hosting, onEnd: () -> Unit) {
         }
     }
     Text(
-        tr("Putar lagu seperti biasa: lagu, jeda, dan posisi yang kamu pilih ikut berubah di HP temanmu.",
-            "Play music as usual: songs, pauses and seeks follow on your friends' phones."),
+        tr("Putar lagu dan atur antrean seperti biasa. Teman yang bergabung juga bisa mengganti lagu, menjeda, dan menambah antrean.",
+            "Play music and arrange the queue as usual. Friends who joined can change songs, pause and add to the queue too."),
         style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp),
     )
 }
@@ -206,6 +207,8 @@ private fun ListeningCard(s: TogetherState.Listening, onLeave: () -> Unit) {
                 style = MaterialTheme.typography.titleSmall,
             )
         }
+        if (s.people > 0) Text(tr("${s.people + 1} orang mendengarkan", "${s.people + 1} people listening"),
+            style = MaterialTheme.typography.bodySmall, color = Sp.TextDim, modifier = Modifier.padding(start = 18.dp, top = 2.dp))
         Spacer(Modifier.height(14.dp))
         val t = s.track
         if (t != null) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -215,7 +218,13 @@ private fun ListeningCard(s: TogetherState.Listening, onLeave: () -> Unit) {
                 Text(t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                 Text(t.artistLine, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
             }
-        } else Text(tr("Menunggu lagu dari temanmu…", "Waiting for your friend's music…"), color = Sp.TextDim)
+        } else Text(tr("Belum ada lagu. Putar satu, dan semua orang ikut mendengarnya.", "No music yet. Play a song and everyone hears it."), color = Sp.TextDim)
+        s.note?.let { Text(TogetherTexts.of(it), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp)) }
+        Text(
+            if (s.canControl) tr("Lagu, jeda, posisi, dan antrean yang kamu ubah berlaku untuk semua orang di sesi ini.", "Songs, pauses, seeks and queue changes you make apply to everyone in this session.")
+            else tr("Temanmu memakai Nocturne versi lama, jadi hanya dia yang bisa memilih lagu.", "Your friend has an older Nocturne, so only they can pick the music."),
+            style = MaterialTheme.typography.bodySmall, color = Sp.TextDim, modifier = Modifier.padding(top = 12.dp),
+        )
         Spacer(Modifier.height(14.dp))
         OutlinedButton(onClick = onLeave, shape = CircleShape, modifier = Modifier.fillMaxWidth()) { Text(tr("Keluar dari sesi", "Leave session")) }
     }

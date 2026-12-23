@@ -116,7 +116,8 @@ fun HistoryPage(player: PlayerController, nav: NavHostController) {
     if (confirmClear) AlertDialog(
         onDismissRequest = { confirmClear = false },
         title = { Text(tr("Hapus semua riwayat?", "Clear all history?")) },
-        text = { Text(tr("Daftar lagu yang diputar dalam 2 hari terakhir dihapus dari laptop ini.", "The songs played in the last 2 days are removed from this PC.")) },
+        text = { Text(tr("Daftar lagu yang diputar dalam 2 hari terakhir dihapus dari laptop ini.", "The songs played in the last 2 days are removed from this PC.") +
+            (if (c.account.signedIn != null) tr(" Di akun Nocturne, daftar ini hilang juga dari perangkat lain. Jumlah lagu dan waktu mendengarkan per hari tetap ada.", " In your Nocturne account the list is removed from your other devices too. The number of songs and listening time per day stay.") else "")) },
         confirmButton = { TextButton(onClick = { c.store.clearHistory(); confirmClear = false }) { Text(tr("Hapus", "Clear"), color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(tr("Batal", "Cancel")) } },
         containerColor = Sp.CardHigh,

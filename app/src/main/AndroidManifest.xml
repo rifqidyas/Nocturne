@@ -4,8 +4,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- "Kenali musik": listens only while you tap the button; nothing is recorded to storage. -->
+    <!-- "Kenali musik": listens only after you tap its button; nothing is recorded to storage. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- "Kenali musik" for songs in other apps: the small icon on top of them, and hearing their sound
+         (or the microphone) while they are open. Off until you switch it on. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- "Hubungkan laptop": only while the QR scanner is open; nothing is recorded. -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -58,6 +63,11 @@
             android:name=".download.SpooteerDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".identify.IdentifyService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaProjection" />
 
         <!-- Shares only the downloaded update APK with the system installer. -->
         <provider

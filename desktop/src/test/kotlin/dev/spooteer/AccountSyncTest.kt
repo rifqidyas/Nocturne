@@ -6,6 +6,8 @@ import com.sun.net.httpserver.HttpServer
 import dev.spooteer.data.account.AccountDatabase
 import dev.spooteer.data.account.AccountException
 import dev.spooteer.data.account.AccountState
+import dev.spooteer.data.account.DayCount
+import dev.spooteer.data.account.SyncDays
 import dev.spooteer.data.account.LibrarySync
 import dev.spooteer.data.account.NocturneAccount
 import dev.spooteer.data.account.SyncLibrary
@@ -363,6 +365,51 @@ class AccountSyncTest {
         assertEquals(3, count(laptop, "X"))
     }
 
+    @Test fun listeningPerDayStaysWhenHistoryIsCleared() = runBlocking {
+        val phone = Device("phone", "Android"); val laptop = Device("laptop")
+        phone.account.signUp("angka@example.com", "rahasia1", "Angka")
+        // Counted before syncing is up: not lost.
+        phone.sync.count(DayCount(n = 1, ms = 60_000)); phone.go(); synced(phone)
+        laptop.account.signIn("angka@example.com", "rahasia1"); laptop.go(); synced(laptop)
+        val uid = phone.account.signedIn!!.uid
+        val today = SyncDays.dayOf(System.currentTimeMillis())
+        fun counters() = ((fake.user(uid)?.get("daily") as? JsonObject)?.get(today) as? JsonObject).orEmpty().values.map { it.jsonObject }
+        fun sum(k: String) = counters().sumOf { (it[k] as? JsonPrimitive)?.content?.toLong() ?: 0 }
+
+        phone.store.addHistory(song("Rahasia")); phone.store.markHeard("yt:Rahasia")
+        phone.sync.count(SyncDays.heardAt(System.currentTimeMillis())); laptop.sync.count(DayCount(ms = 5_000, r = 1, s = 1))
+        phone.sync.syncNow(); laptop.sync.syncNow()
+        eventually("both counted") { sum("n") == 2L && sum("ms") == 65_000L && sum("r") == 1L && sum("s") == 1L }
+        assertEquals(setOf("Android", "Windows"), counters().map { it["p"]!!.jsonPrimitive.content }.toSet())
+        assertTrue("numbers only", counters().none { "Rahasia" in it.toString() })
+
+        phone.store.clearHistory()
+        eventually("history gone on the laptop") { laptop.store.state.value.playHistory.isEmpty() && laptop.sync.status.value is SyncStatus.Synced }
+        assertEquals(2L, sum("n"))
+
+        // Signed out: nothing is counted, not even later for the next sign-in.
+        phone.account.signOut(); eventually("off") { phone.sync.status.value == SyncStatus.Off }
+        phone.sync.count(DayCount(n = 50))
+        phone.account.signIn("angka@example.com", "rahasia1"); synced(phone)
+        phone.sync.count(DayCount(n = 1)); phone.sync.syncNow()
+        eventually("one more") { sum("n") == 3L }
+    }
+
+    @Test fun aPlaylistSentJustBeforeOursIsNotMissed() = runBlocking {
+        val phone = Device("phone")
+        phone.store.update { it.copy(playlists = listOf(LocalPlaylist("p1", "Santai", LocalStore.SOURCE_WAVE, listOf(song("A"))))) }
+        phone.account.signUp("balap@example.com", "rahasia1", "Balap")
+        // The laptop's upload lands after the phone has looked and before the phone's own upload.
+        fake.justBeforeUpload = """{"playlists/p2":{"id":"p2","name":"Kerja","nameAt":5,"createdAt":5,"u":{".sv":"timestamp"}},"stamp":{"at":{".sv":"timestamp"},"by":"laptop"}}"""
+        phone.go()
+        eventually("the laptop's playlist", 6_000) { phone.names() == setOf("Santai", "Kerja") }
+        // The same later on, while listening: only "last changed by this phone" is heard.
+        delay(1_500)
+        fake.justBeforeUpload = """{"playlists/p3":{"id":"p3","name":"Tidur","nameAt":6,"createdAt":6,"u":{".sv":"timestamp"}},"stamp":{"at":{".sv":"timestamp"},"by":"laptop"}}"""
+        phone.store.createPlaylist("Pagi")
+        eventually("the laptop's second playlist", 6_000) { phone.names() == setOf("Santai", "Kerja", "Pagi", "Tidur") }
+    }
+
     private fun Device.set(f: (AppSettings) -> AppSettings) = store.update { it.copy(settings = f(it.settings)) }
     private val Device.settings get() = store.state.value.settings
     private suspend fun synced(d: Device) = eventually("${d.dir.name} synced") { d.sync.status.value is SyncStatus.Synced }
@@ -526,6 +573,9 @@ internal class FakeFirebase {
     @Volatile var mode = Mode.OK
         set(value) { field = value; if (value != Mode.OK) streams.forEach { it.second.put(STOP) } }
 
+    /** Written by another device right before the next upload; nobody is listening for changes until then. */
+    @Volatile var justBeforeUpload: String? = null
+
     private val json = Json
     private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
     val base: String get() = "http://127.0.0.1:${server.address.port}"
@@ -657,6 +707,11 @@ internal class FakeFirebase {
                 val hasStamp = "stamp" in values || synchronized(lock) { at(root, segs + "stamp") } !is JsonNull
                 if (needsStamp && !hasStamp && values["stamp"] == null) return send(ex, 401, """{"error":"Permission denied"}""")
                 synchronized(lock) {
+                    justBeforeUpload?.takeIf { "stamp" in values }?.let { other ->
+                        val t = now()
+                        for ((k, v) in json.parseToJsonElement(other).jsonObject) root = put(root, segs + k.split("/"), resolve(v, t))
+                        justBeforeUpload = null
+                    }
                     val t = now()
                     for ((k, v) in values) root = put(root, segs + k.split("/"), resolve(v, t))
                 }
@@ -673,6 +728,7 @@ internal class FakeFirebase {
     }
 
     private fun stream(ex: HttpExchange, segs: List<String>) {
+        while (justBeforeUpload != null) Thread.sleep(20)
         val queue = LinkedBlockingQueue<String>()
         val key = segs.joinToString("/")
         streams += key to queue
