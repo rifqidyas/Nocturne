@@ -62,8 +62,7 @@ fun Sidebar(
     route: String?,
     currentId: String?,
     onHome: () -> Unit,
-    onSearchFocus: () -> Unit,
-    onSubmit: (String) -> Unit,
+    onSearchPick: (SearchRow, Boolean) -> Unit,
     onHistory: () -> Unit,
     onDownloads: () -> Unit,
     onTogether: () -> Unit,
@@ -84,7 +83,7 @@ fun Sidebar(
             Spacer(Modifier.width(9.dp))
             Text("Nocturne", style = display(19.sp), color = Sp.Text)
         }
-        SearchField(LocalSearch.current, Modifier.fillMaxWidth().padding(horizontal = 14.dp), onFocus = onSearchFocus, onSubmit = onSubmit)
+        SearchField(LocalSearch.current, Modifier.fillMaxWidth().padding(horizontal = 14.dp), onSearchPick)
 
         Column(Modifier.weight(1f).fillMaxWidth().smoothVerticalScroll().padding(horizontal = 10.dp)) {
             SectionLabel(tr("Menu", "Menu"))

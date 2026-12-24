@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -65,7 +66,9 @@ import dev.spooteer.ui.desktop.ImportPage
 import dev.spooteer.ui.desktop.LibraryPage
 import dev.spooteer.ui.desktop.LocalSearch
 import dev.spooteer.ui.desktop.NowPlayingFull
+import dev.spooteer.data.model.SearchPick
 import dev.spooteer.ui.desktop.SearchPage
+import dev.spooteer.ui.desktop.SearchRow
 import dev.spooteer.ui.desktop.SearchState
 import dev.spooteer.ui.screens.SettingsScreen
 import dev.spooteer.ui.theme.Sp
@@ -92,6 +95,7 @@ private fun decodeRef(s: String): CollectionRef =
 class DesktopNav {
     var nav: NavHostController? = null
     var closeNowPlaying: (() -> Boolean)? = null
+    var closeSearch: (() -> Boolean)? = null
     var focusSearch: (() -> Unit)? = null
     /** True while the small "mini player" window is shown instead of the main one. */
     val miniPlayer: MutableState<Boolean> = mutableStateOf(false)
@@ -103,6 +107,7 @@ class DesktopNav {
 
     fun back() {
         if (BackDispatcher.back()) return
+        if (closeSearch?.invoke() == true) return
         if (closeNowPlaying?.invoke() == true) return
         nav?.let { n ->
             if (n.previousBackStackEntry == null) return
@@ -153,7 +158,8 @@ fun DesktopRoot(player: PlayerController, desktopNav: DesktopNav) {
     desktopNav.closeNowPlaying = { if (nowPlaying.value != null) { nowPlaying.value = null; true } else false }
     if (ui.track == null && nowPlaying.value != null) nowPlaying.value = null
     val search = remember { SearchState() }
-    desktopNav.focusSearch = { search.focusTick++ }
+    desktopNav.closeSearch = { search.open.also { search.close() } }
+    desktopNav.focusSearch = { nowPlaying.value = null; search.focusTick++ }
 
     LaunchedEffect(ui.isPlaying) {
         while (ui.isPlaying) { player.tick(); delay(500) }
@@ -202,6 +208,43 @@ fun DesktopRoot(player: PlayerController, desktopNav: DesktopNav) {
     val currentId = stack.lastOrNull()?.takeIf { route == "collection/{ref}" }
         ?.let { e -> runCatching { decodeRef(e.savedStateHandle.get<String>("ref")!!).id }.getOrNull() }
     val prefs = dev.spooteer.ui.desktop.LayoutPrefs
+
+    // The panel under the search field: earlier searches, or what fits the text so far.
+    dev.spooteer.ui.desktop.SearchHintsLoader(search) { c.youtubeMusic.searchHints(it) }
+    val searched by remember(store) {
+        store.state.map { it.searchHistory to it.searchPicks }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(store.state.value.let { it.searchHistory to it.searchPicks })
+    val searchRows = remember(search.query, search.hints, searched) {
+        dev.spooteer.ui.desktop.searchRows(search.query, search.hints, searched.first, searched.second)
+    }
+    androidx.compose.runtime.SideEffect { search.rows = searchRows }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    fun pickSearch(row: SearchRow, play: Boolean) {
+        search.close()
+        focusManager.clearFocus()
+        when (row) {
+            is SearchRow.Word, is SearchRow.All -> {
+                val q = if (row is SearchRow.Word) row.text else (row as SearchRow.All).query
+                if (search.submit(q)) { store.addSearch(q); if (route != "search") nav.goTop("search") }
+            }
+            is SearchRow.Song -> { store.addSearchPick(SearchPick(track = row.track)); player.play(listOf(row.track), asVideo = row.track.video) }
+            is SearchRow.Page -> {
+                store.addSearchPick(SearchPick(ref = row.ref))
+                if (play) dev.spooteer.ui.screens.playCollection(context, player, row.ref, scope) else openRef(row.ref)
+            }
+            SearchRow.Browse -> { search.mode = dev.spooteer.ui.desktop.SearchMode.BROWSE; if (route != "search") nav.goTop("search") }
+        }
+    }
+    // The text goes with the results page (and what was opened from it); other pages start clean.
+    LaunchedEffect(route) {
+        if (route == null || search.focused || search.open) return@LaunchedEffect
+        when {
+            route == "search" && search.mode == dev.spooteer.ui.desktop.SearchMode.RESULTS -> search.set(search.submitted)
+            route != "search" && !route.startsWith("collection/") -> search.set("")
+        }
+    }
     // Opening: the window, glass and sidebar are drawn first; the page and the right column
     // (the heavy parts) come one frame later and fade in, so the window shows up sooner.
     val contentReady = remember { mutableStateOf(false) }
@@ -231,7 +274,12 @@ fun DesktopRoot(player: PlayerController, desktopNav: DesktopNav) {
                     drawAppBackdrop(if (picture == null) glow else listOf(Color.Transparent, Color.Transparent), if (playing) artColor.value else null, dark)
                 }
                 // The mouse's "back" side button works like Esc.
-                .onPointerEvent(PointerEventType.Press) { if (it.buttons.isBackPressed) desktopNav.back() },
+                .onPointerEvent(PointerEventType.Press) { if (it.buttons.isBackPressed) desktopNav.back() }
+                // A click next to the search panel closes it, and still does what it was meant for.
+                .onPointerEvent(PointerEventType.Press, androidx.compose.ui.input.pointer.PointerEventPass.Initial) { e ->
+                    // Out of the field as well, so Space plays and pauses again.
+                    if (e.changes.firstOrNull()?.let { search.pressedAt(it.position) } == true) focusManager.clearFocus()
+                },
         ) {
             Column(Modifier.fillMaxSize()) {
                 TitleStrip(
@@ -250,11 +298,7 @@ fun DesktopRoot(player: PlayerController, desktopNav: DesktopNav) {
                         route = route,
                         currentId = currentId,
                         onHome = { nav.goTop("home") },
-                        onSearchFocus = { if (route != "search") nav.goTop("search") },
-                        onSubmit = { q ->
-                            c.store.addSearch(q)
-                            if (route != "search") nav.goTop("search")
-                        },
+                        onSearchPick = ::pickSearch,
                         onHistory = { nav.goTop("history") },
                         onDownloads = { nav.goTop("downloads") },
                         onTogether = { nav.goTop("together") },
@@ -334,6 +378,21 @@ fun DesktopRoot(player: PlayerController, desktopNav: DesktopNav) {
                     }
                 }
             }
+
+            if (search.open) dev.spooteer.ui.desktop.SearchPanel(
+                search, ::pickSearch,
+                onRemove = { row ->
+                    when (row) {
+                        is SearchRow.Word -> store.removeSearch(row.text)
+                        is SearchRow.Song -> store.removeSearchPick(row.track.id)
+                        is SearchRow.Page -> store.removeSearchPick(row.ref.id)
+                        else -> Unit
+                    }
+                    runCatching { search.focus.requestFocus() } // the arrow keys keep working
+                },
+                onClear = { store.clearSearches(); runCatching { search.focus.requestFocus() } },
+                modifier = Modifier.offset { search.fieldBounds.let { IntOffset(it.left.toInt(), it.bottom.toInt() + 6.dp.roundToPx()) } },
+            )
 
             val tab = nowPlaying.value
             if (tab != null && ui.track != null) {

@@ -47,6 +47,48 @@ class YtmParserSyntheticTest {
         assertTrue(t.artworkUrl!!.endsWith("=w544-h544-l90-rj"))
     }
 
+    @Test fun hintsCarryWordsSongsAndArtists() {
+        val h = YtmParser.hints(json("""
+          {"contents":[
+           {"searchSuggestionsSectionRenderer":{"contents":[{"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":"cold"},{"text":"play"}]}}}]}},
+           {"searchSuggestionsSectionRenderer":{"contents":[
+            {"musicResponsiveListItemRenderer":{"flexColumns":[
+               {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Coldplay"}]}}},
+               {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"486 jt pendengar bulanan"}]}}}],
+              "navigationEndpoint":{"browseEndpoint":{"browseId":"UCcold","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ARTIST"}}}}}},
+            {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"fix"},"flexColumns":[
+               {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Fix You"}]}}},
+               {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Lagu"},{"text":" • "},
+                 {"text":"Coldplay","navigationEndpoint":{"browseEndpoint":{"browseId":"UCcold"}}},{"text":" • "},{"text":"1,2 M x diputar"}]}}}],
+              "x":{"musicVideoType":"MUSIC_VIDEO_TYPE_ATV"}}}]}}]}
+        """))
+        assertEquals(listOf("coldplay"), h.words)
+        val (artist, song) = h.items
+        assertEquals(CollectionType.ARTIST, (artist as YtmItem.Page).ref.kind)
+        assertEquals("yt:fix" to listOf("Coldplay"), (song as YtmItem.Song).track.let { it.id to it.artists })
+    }
+
+    @Test fun viewCountIsNotAnArtist() {
+        val row = json("""
+          {"playlistItemData":{"videoId":"k"},"flexColumns":[
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Fix You (Karaoke Version)"}]}}},
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Video"},{"text":" • "},{"text":"3,4\u00a0jt x ditonton"}]}}}]}
+        """)
+        assertEquals(emptyList<String>(), (YtmParser.responsive(row) as YtmItem.Song).track.artists)
+    }
+
+    @Test fun topResultCanBeASong() {
+        val root = json("""
+          {"contents":[{"musicCardShelfRenderer":{
+            "title":{"runs":[{"text":"Fix You","navigationEndpoint":{"watchEndpoint":{"videoId":"v","watchEndpointMusicSupportedConfigs":{"watchEndpointMusicConfig":{"musicVideoType":"MUSIC_VIDEO_TYPE_ATV"}}}}}]},
+            "subtitle":{"runs":[{"text":"Song"},{"text":" • "},{"text":"Coldplay","navigationEndpoint":{"browseEndpoint":{"browseId":"UCcold"}}},{"text":" • "},{"text":"4:54"}]}}}]}
+        """)
+        val top = (YtmParser.topResult(root) as YtmItem.Song).track
+        assertEquals("yt:v", top.id); assertEquals(294_000L, top.durationMs); assertFalse(top.video)
+        assertEquals("also the first result", listOf("yt:v"), YtmParser.searchItems(root).map { (it as YtmItem.Song).track.id })
+        assertEquals(null, YtmParser.topResult(json("{}")))
+    }
+
     @Test fun officialVideoIsMarkedAsVideo() {
         val card = json("""
           {"title":{"runs":[{"text":"Klip"}]},"subtitle":{"runs":[{"text":"Artis"}]},

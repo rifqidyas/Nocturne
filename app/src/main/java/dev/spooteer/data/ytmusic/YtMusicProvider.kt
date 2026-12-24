@@ -149,7 +149,7 @@ class YtMusicProvider(
     override suspend fun search(query: String): SearchResults = runCatching {
         val root = api.post("search", mapOf("query" to InnerTube.str(query)), hl = "en")
         searchChipCache[query] = YtmParser.searchChips(root).also { if (it.isNotEmpty()) anyChips = it }
-        toResults(YtmParser.searchItems(root))
+        toResults(YtmParser.searchItems(root)).withTop(YtmParser.topResult(root))
     }.getOrElse { legacy.search(query) }
 
     /** One category only (first page), using YouTube Music's own filter. */
@@ -199,6 +199,19 @@ class YtMusicProvider(
             artists = pages.filter { it.kind == CollectionType.ARTIST },
         )
     }
+
+    private fun SearchResults.withTop(top: YtmItem?): SearchResults = when (top) {
+        is YtmItem.Page -> copy(topRef = top.ref)
+        // YouTube Music often puts the music video first: offer the song itself when it's there too.
+        is YtmItem.Song -> copy(topTrack = top.track.takeUnless { it.video } ?: tracks.firstOrNull { t ->
+            t.title.equals(top.track.title, ignoreCase = true) && t.artists.any { a -> top.track.artists.any { it.equals(a, ignoreCase = true) } }
+        } ?: top.track)
+        null -> this
+    }
+
+    /** Words, songs and pages while typing. Throws when YouTube Music can't be reached. */
+    suspend fun searchHints(input: String): SearchHints =
+        YtmParser.hints(api.post("music/get_search_suggestions", mapOf("input" to InnerTube.str(input))))
 
     /** Suggestions while typing (cheap: no full search per keystroke). */
     suspend fun suggestions(input: String): List<String> = runCatching {

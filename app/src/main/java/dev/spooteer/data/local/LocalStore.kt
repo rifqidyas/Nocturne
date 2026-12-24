@@ -72,6 +72,8 @@ data class LocalState(
     val playlists: List<dev.spooteer.data.model.LocalPlaylist> = emptyList(),
     /** Recent searches, newest first. */
     val searchHistory: List<String> = emptyList(),
+    /** Songs played and pages opened from the search on Windows, newest first. */
+    val searchPicks: List<dev.spooteer.data.model.SearchPick> = emptyList(),
     /** Matches checked by the strict matcher (or chosen by you). Older matches are re-checked. */
     val verifiedMatches: Set<String> = emptySet(),
     /** Songs YouTube Music doesn't have: shown greyed out, never replaced by another song. */
@@ -434,10 +436,16 @@ class LocalStore(context: Context) {
 
     fun removeSearch(q: String) = update { s -> s.copy(searchHistory = s.searchHistory - q) }
 
-    fun clearSearches() = update { s -> s.copy(searchHistory = emptyList()) }
+    fun clearSearches() = update { s -> s.copy(searchHistory = emptyList(), searchPicks = emptyList()) }
+
+    fun addSearchPick(pick: dev.spooteer.data.model.SearchPick) =
+        update { s -> s.copy(searchPicks = (listOf(pick) + s.searchPicks.filterNot { it.id == pick.id }).take(MAX_PICKS)) }
+
+    fun removeSearchPick(id: String) = update { s -> s.copy(searchPicks = s.searchPicks.filterNot { it.id == id }) }
 
     companion object {
         private const val MAX_HISTORY = 30
+        private const val MAX_PICKS = 12
         /** Source of playlists you create in Nocturne (vs "Spotify" for imports). */
         const val SOURCE_WAVE = "Wave"
         /** Play history is kept for 2 days. */

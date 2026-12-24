@@ -17,21 +17,17 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,7 +55,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import dev.spooteer.container
 import dev.spooteer.data.model.CollectionRef
+import dev.spooteer.data.model.CollectionType
 import dev.spooteer.data.model.Mood
+import dev.spooteer.data.model.SearchPick
 import dev.spooteer.data.model.SearchResults
 import dev.spooteer.data.model.Track
 import dev.spooteer.data.ytmusic.SearchFilter
@@ -78,7 +76,6 @@ import dev.spooteer.ui.screens.rememberLoad
 import dev.spooteer.ui.screens.rememberRefreshableLoad
 import dev.spooteer.ui.screens.trackActions
 import dev.spooteer.ui.theme.Sp
-import kotlinx.coroutines.delay
 
 /** [key] matches the phone's genre keys, so both share the cached cover photos' format. */
 private class GenreItem(val key: String, val id: String, val en: String, val query: String) {
@@ -119,22 +116,20 @@ private enum class Kind(val id: String, val en: String, val api: SearchFilter?) 
 }
 
 /**
- * Search: before typing, recent searches, moods and genres; while typing, suggestions;
- * after Enter, the results. The field itself is in the top bar.
+ * Search: recent searches, moods and genres to browse, or the results. The field and its
+ * suggestions are in the sidebar ([SearchField], [SearchPanel]).
  */
 @Composable
 fun SearchPage(player: PlayerController, nav: NavHostController) {
     val search = LocalSearch.current
     val c = LocalContext.current.container
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
-    val submit: (String) -> Unit = { q -> search.submit(q) { c.store.addSearch(it) }; focusManager.clearFocus() }
+    val submit: (String) -> Unit = { q -> if (search.submit(q)) c.store.addSearch(q) }
     var mood by remember { mutableStateOf<Mood?>(null) }
     // A new search or going back to the cards closes an open mood.
     LaunchedEffect(search.mode, search.submitted) { if (search.mode != SearchMode.BROWSE) mood = null }
     SearchRequests.mood?.let { mood = it; SearchRequests.mood = null }
 
     when {
-        search.mode == SearchMode.SUGGEST && search.query.isNotBlank() -> Suggestions(search.query.trim(), submit)
         search.mode == SearchMode.RESULTS && search.submitted.isNotBlank() -> Results(search.submitted, player, nav)
         mood != null -> MoodPage(mood!!, player, nav) { mood = null }
         else -> Browse(submit) { mood = it }
@@ -144,32 +139,6 @@ fun SearchPage(player: PlayerController, nav: NavHostController) {
 /** Lets other places (the right column's mood chips) open a mood on the search page. */
 object SearchRequests {
     var mood by mutableStateOf<Mood?>(null)
-}
-
-@Composable
-private fun Suggestions(query: String, submit: (String) -> Unit) {
-    val c = LocalContext.current.container
-    var list by remember { mutableStateOf(emptyList<String>()) }
-    LaunchedEffect(query) {
-        delay(220)
-        list = runCatching { c.youtubeMusic.suggestions(query) }.getOrDefault(emptyList())
-    }
-    val history = c.store.state.collectAsStateWithLifecycle().value.searchHistory.filter { it.contains(query, ignoreCase = true) }.take(4)
-    SmoothLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 40.dp, vertical = 24.dp)) {
-        item { SectionHead(tr("Saran", "Suggestions")) ; Spacer(Modifier.height(8.dp)) }
-        items((history + list.filterNot { s -> history.any { it.equals(s, true) } }).distinct(), key = { it }) { s ->
-            Row(
-                Modifier.fillMaxWidth().hoverBg(RoundedCornerShape(12.dp)).clickable { submit(s) }.handCursor().padding(horizontal = 12.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Default.Search, null, tint = Dk.Muted, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(14.dp))
-                Text(s, fontSize = 15.sp, color = Sp.Text, modifier = Modifier.weight(1f))
-            }
-        }
-        item { Text(tr("Tekan Enter untuk mencari \"$query\"", "Press Enter to search \"$query\""), color = Dk.Muted, fontSize = 13.sp,
-            modifier = Modifier.padding(12.dp)) }
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -280,7 +249,8 @@ private fun Results(query: String, player: PlayerController, nav: NavHostControl
     val api = k.api ?: SearchFilter.SONGS
     val pager = pagers.get("$query|${api.name}") { token -> c.youtubeMusic.searchPage(query, api, token) }
     val listState = rememberLazyListState()
-    val open: (CollectionRef) -> Unit = { nav.openCollection(it) }
+    val open: (CollectionRef) -> Unit = { c.store.addSearchPick(SearchPick(ref = it)); nav.openCollection(it) }
+    val playSong: (Track) -> Unit = { c.store.addSearchPick(SearchPick(track = it)); player.play(listOf(it), asVideo = false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(query, kind) { listState.scrollToItem(0) }
     val nearEnd by remember { derivedStateOf {
@@ -292,7 +262,7 @@ private fun Results(query: String, player: PlayerController, nav: NavHostControl
         snapshotFlow { nearEnd && !pager.loading && !pager.finished && pager.error == null && (k != Kind.ALL || (results.value as? Load.Ok)?.data?.isEmpty == false) }
             .collect { if (it) pager.loadMore() }
     }
-    fun actions(t: Track) = trackActions(context, player, t, dl[t.id], onOpen = open)
+    fun actions(t: Track) = trackActions(context, player, t, dl[t.id], onOpen = { nav.openCollection(it) })
 
     SmoothLazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(start = 40.dp, end = 40.dp, top = 28.dp, bottom = 64.dp)) {
         item(key = "head") {
@@ -322,7 +292,7 @@ private fun Results(query: String, player: PlayerController, nav: NavHostControl
             when (val r = results.value) {
                 Load.Loading -> item { LoadingBox() }
                 is Load.Err -> item { ErrorBox(r.message, retry) }
-                is Load.Ok -> allResults(r.data, query, pager, ui.track?.id, dl, player, open, ::actions) { ref -> playCollection(context, player, ref, scope) }
+                is Load.Ok -> allResults(r.data, query, pager, ui.track?.id, dl, player, open, playSong, ::actions) { ref -> playCollection(context, player, ref, scope) }
             }
             return@SmoothLazyColumn
         }
@@ -332,7 +302,7 @@ private fun Results(query: String, player: PlayerController, nav: NavHostControl
             Kind.SONGS, Kind.VIDEOS -> {
                 val list = if (k == Kind.SONGS) data.tracks else data.videos
                 itemsIndexed(list, key = { _, t -> "t" + t.id }) { i, t ->
-                    TrackLine(t, i + 1, ui.track?.id == t.id, dl[t.id], actions(t), { if (k == Kind.VIDEOS) player.play(list, i, asVideo = true) else player.play(listOf(t)) })
+                    TrackLine(t, i + 1, ui.track?.id == t.id, dl[t.id], actions(t), { if (k == Kind.VIDEOS) player.play(list, i, asVideo = true) else playSong(t) })
                 }
             }
             else -> {
@@ -353,41 +323,38 @@ private fun Results(query: String, player: PlayerController, nav: NavHostControl
 private fun LazyListScope.allResults(
     data: SearchResults, query: String, pager: SearchPager, playingId: String?,
     dl: Map<String, dev.spooteer.download.DlState>, player: PlayerController,
-    open: (CollectionRef) -> Unit, actions: (Track) -> List<dev.spooteer.ui.components.TrackMenuAction>,
+    open: (CollectionRef) -> Unit, playSong: (Track) -> Unit, actions: (Track) -> List<dev.spooteer.ui.components.TrackMenuAction>,
     playRef: (CollectionRef) -> Unit,
 ) {
     if (data.isEmpty) { item { ErrorBox(tr("Tidak ada hasil untuk \"$query\"", "No results for \"$query\"")) }; return }
-    val top = data.artists.firstOrNull()
+    // What fits best according to YouTube Music, whatever kind it is; without that, the first artist.
+    val topSong = data.topTrack
+    val top = if (topSong != null) null else data.topRef ?: data.artists.firstOrNull()
+    if (topSong != null) item(key = "top") {
+        TopCard(if (topSong.video) "Video" else tr("Lagu", "Song"), topSong.title, listOfNotNull(topSong.artistLine, topSong.album).filter { it.isNotBlank() }.joinToString(" • "),
+            onClick = { if (topSong.video) player.play(listOf(topSong), asVideo = true) else playSong(topSong) },
+            art = { CoverArt(topSong.artworkUrl, 124.dp, shape = RoundedCornerShape(14.dp)) }) {
+            DkButton(tr("Putar", "Play"), { if (topSong.video) player.play(listOf(topSong), asVideo = true) else playSong(topSong) }, icon = Icons.Default.PlayArrow, kind = BtnKind.PRIMARY)
+            MoreButton(actions(topSong))
+        }
+    }
     if (top != null) item(key = "top") {
-        Row(
-            Modifier.fillMaxWidth().padding(bottom = 32.dp).clip(RoundedCornerShape(16.dp))
-                .background(Brush.linearGradient(listOf(Sp.Accent.copy(alpha = 0.16f), Dk.Panel))).border(1.dp, Dk.Edge, RoundedCornerShape(16.dp))
-                .clickable { open(top) }.handCursor().padding(26.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CoverArt(top.artworkUrl, 124.dp, shape = CircleShape)
-            Spacer(Modifier.width(26.dp))
-            Column(Modifier.weight(1f)) {
-                Text(tr("Paling cocok · Artis", "Top result · Artist"), color = if (Sp.isDark) Sp.shade(0xFFA0E9FF) else Sp.AccentDark, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Text(top.title, style = display(38.sp), color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (top.subtitle.isNotBlank()) Text(top.subtitle, color = Dk.Dim, fontSize = 13.sp, maxLines = 1)
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DkButton(tr("Putar lagu populer", "Play top songs"), { playRef(top) }, icon = Icons.Default.PlayArrow, kind = BtnKind.PRIMARY)
-                    DkButton(tr("Buka artis", "Open artist"), { open(top) })
-                }
-            }
+        val artist = top.kind == CollectionType.ARTIST
+        TopCard(when (top.kind) { CollectionType.ARTIST -> tr("Artis", "Artist"); CollectionType.ALBUM -> "Album"; else -> "Playlist" }, top.title, top.subtitle,
+            onClick = { open(top) }, art = { RefArt(top, 124.dp, radius = 14.dp) }) {
+            DkButton(if (artist) tr("Putar lagu populer", "Play top songs") else tr("Putar", "Play"), { playRef(top) }, icon = Icons.Default.PlayArrow, kind = BtnKind.PRIMARY)
+            DkButton(when (top.kind) { CollectionType.ARTIST -> tr("Buka artis", "Open artist"); CollectionType.ALBUM -> tr("Buka album", "Open album"); else -> tr("Buka playlist", "Open playlist") }, { open(top) })
         }
     }
     val songs = data.tracks.take(6)
-    val albums = data.albums.take(5)
+    val albums = data.albums.filterNot { it.id == top?.id }.take(5)
     if (songs.isNotEmpty() || albums.isNotEmpty()) item(key = "songs-albums") {
         FlowRow(maxItemsInEachRow = 2, horizontalArrangement = Arrangement.spacedBy(32.dp), modifier = Modifier.padding(bottom = 32.dp)) {
             if (songs.isNotEmpty()) Column(Modifier.weight(3f)) {
                 SectionHead(tr("Lagu", "Songs"))
                 Spacer(Modifier.height(6.dp))
                 songs.forEachIndexed { i, t ->
-                    TrackLine(t, null, playingId == t.id, dl[t.id], actions(t), { player.play(listOf(t)) }, showAlbum = false,
+                    TrackLine(t, null, playingId == t.id, dl[t.id], actions(t), { playSong(t) }, showAlbum = false,
                         leading = {})
                 }
             }
@@ -410,9 +377,10 @@ private fun LazyListScope.allResults(
             }
         }
     }
-    val others = data.artists.drop(if (top != null) 1 else 0)
+    val others = data.artists.filterNot { it.id == top?.id }
     if (others.isNotEmpty()) item(key = "artists") { Column(Modifier.padding(bottom = 32.dp)) { CardRow(tr("Artis", "Artists"), others, open, 150.dp) } }
-    if (data.playlists.isNotEmpty()) item(key = "playlists") { Column(Modifier.padding(bottom = 32.dp)) { CardRow(tr("Playlist", "Playlists"), data.playlists, open) } }
+    val playlists = data.playlists.filterNot { it.id == top?.id }
+    if (playlists.isNotEmpty()) item(key = "playlists") { Column(Modifier.padding(bottom = 32.dp)) { CardRow(tr("Playlist", "Playlists"), playlists, open) } }
     if (data.videos.isNotEmpty()) item(key = "videos") {
         Column(Modifier.padding(bottom = 32.dp)) {
             SectionHead(tr("Video", "Videos"))
@@ -426,7 +394,7 @@ private fun LazyListScope.allResults(
     if (more.isNotEmpty()) {
         item(key = "more-title") { SectionHead(tr("Lagu lainnya", "More songs"), Modifier.padding(bottom = 6.dp)) }
         itemsIndexed(more, key = { _, t -> "m" + t.id }) { i, t ->
-            TrackLine(t, i + 1, playingId == t.id, dl[t.id], actions(t), { player.play(listOf(t)) })
+            TrackLine(t, i + 1, playingId == t.id, dl[t.id], actions(t), { playSong(t) })
         }
     }
     pagerFooter(pager)
@@ -440,5 +408,27 @@ private fun LazyListScope.pagerFooter(p: SearchPager) {
                 CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp, color = Sp.Accent)
             }
         }
+    }
+}
+
+/** The best match, large, at the top of the results. */
+@Composable
+private fun TopCard(
+    kind: String, title: String, subtitle: String, onClick: () -> Unit,
+    art: @Composable () -> Unit, buttons: @Composable () -> Unit,
+) = Row(
+    Modifier.fillMaxWidth().padding(bottom = 32.dp).clip(RoundedCornerShape(16.dp))
+        .background(Brush.linearGradient(listOf(Sp.Accent.copy(alpha = 0.16f), Dk.Panel))).border(1.dp, Dk.Edge, RoundedCornerShape(16.dp))
+        .clickable(onClick = onClick).handCursor().padding(26.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    art()
+    Spacer(Modifier.width(26.dp))
+    Column(Modifier.weight(1f)) {
+        Text(tr("Paling cocok", "Top result") + " · $kind", color = if (Sp.isDark) Sp.shade(0xFFA0E9FF) else Sp.AccentDark, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, style = display(38.sp), color = Sp.Text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (subtitle.isNotBlank()) Text(subtitle, color = Dk.Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) { buttons() }
     }
 }

@@ -18,6 +18,9 @@ data class YtmShelf(val title: String, val items: List<YtmItem>)
 /** A mood/genre chip: opens Home filtered by [params]. */
 data class YtmChip(val title: String, val browseId: String, val params: String?)
 
+/** What YouTube Music offers while you type: words to search for, and songs / pages that fit already. */
+data class SearchHints(val words: List<String> = emptyList(), val items: List<YtmItem> = emptyList())
+
 /** Header of an album / playlist / artist page. */
 data class YtmHeader(
     val title: String?,
@@ -92,7 +95,8 @@ object YtmParser {
 
     /** Fallback when artists aren't linked: first " • " segment that isn't a type label or a count. */
     private fun plainArtist(text: String?): String? = text?.split(" • ", " · ", "•")
-        ?.map { it.trim() }
+        // Numbers come with a no-break space ("3,4\u00A0jt x ditonton"), which \s doesn't match.
+        ?.map { it.replace('\u00A0', ' ').trim() }
         ?.firstOrNull { seg ->
             seg.isNotEmpty() && seg.lowercase() !in TYPE_LABELS && DURATION.matchEntire(seg) == null &&
                 !COUNT_LIKE.containsMatchIn(seg) && seg.toIntOrNull() == null
@@ -252,25 +256,28 @@ object YtmParser {
             name to params
         }.toMap()
 
+    /** The "top result" card of a search: what fits the words best, whatever kind it is. */
+    fun topResult(root: JsonElement): YtmItem? = root.findAll("musicCardShelfRenderer").firstNotNullOfOrNull(::card)
+
+    private fun card(card: JsonElement): YtmItem? {
+        val title = card.at("title").text() ?: return null
+        val nav = card.at("title", "runs", 0, "navigationEndpoint") ?: card.at("onTap")
+        val art = thumbnail(card.at("thumbnail"))
+        val subtitleRuns = card.at("subtitle", "runs").arr
+        val videoId = nav.at("watchEndpoint", "videoId").str
+            ?: return refFrom(nav.at("browseEndpoint"), title, card.at("subtitle").text().orEmpty(), art)?.let { YtmItem.Page(it) }
+        val artists = artistRuns(subtitleRuns)
+        val mvt = nav.findFirst("musicVideoType").str
+        return YtmItem.Song(Track(Track.YT + videoId, title, artists.map { it.first }, albumRun(subtitleRuns)?.first, art,
+            durationMs = subtitleRuns.firstNotNullOfOrNull { parseDuration(it.at("text").str).takeIf { d -> d > 0 } } ?: 0,
+            video = isVideo(mvt, title, artists.firstOrNull()?.first), artistId = artists.firstOrNull()?.second,
+            albumId = albumRun(subtitleRuns)?.second))
+    }
+
     /** Every result of a search response, including the "top result" card. */
     fun searchItems(root: JsonElement): List<YtmItem> {
         val out = ArrayList<YtmItem>()
-        root.findAll("musicCardShelfRenderer").forEach { card ->
-            val title = card.at("title").text()
-            val nav = card.at("title", "runs", 0, "navigationEndpoint") ?: card.at("onTap")
-            val art = thumbnail(card.at("thumbnail"))
-            val subtitleRuns = card.at("subtitle", "runs").arr
-            if (title != null) {
-                val videoId = nav.at("watchEndpoint", "videoId").str
-                if (videoId != null) {
-                    val artists = artistRuns(subtitleRuns)
-                    val mvt = nav.findFirst("musicVideoType").str
-                    out += YtmItem.Song(Track(Track.YT + videoId, title, artists.map { it.first }, albumRun(subtitleRuns)?.first, art,
-                        video = isVideo(mvt, title, artists.firstOrNull()?.first), artistId = artists.firstOrNull()?.second,
-                        albumId = albumRun(subtitleRuns)?.second))
-                } else refFrom(nav.at("browseEndpoint"), title, card.at("subtitle").text().orEmpty(), art)?.let { out += YtmItem.Page(it) }
-            }
-        }
+        root.findAll("musicCardShelfRenderer").forEach { c -> card(c)?.let { out += it } }
         root.findAll("musicResponsiveListItemRenderer").forEach { r -> responsive(r)?.let { out += it } }
         return out.distinctBy { if (it is YtmItem.Song) it.track.id else (it as YtmItem.Page).ref.id }
     }
@@ -302,4 +309,11 @@ object YtmParser {
     /** Typing suggestions. */
     fun suggestions(root: JsonElement): List<String> =
         root.findAll("searchSuggestionRenderer").mapNotNull { it.at("suggestion").text() }
+
+    /** The same response with the songs, artists and albums it also carries. */
+    fun hints(root: JsonElement): SearchHints = SearchHints(
+        suggestions(root),
+        root.findAll("musicResponsiveListItemRenderer").mapNotNull { responsive(it) }
+            .distinctBy { if (it is YtmItem.Song) it.track.id else (it as YtmItem.Page).ref.id },
+    )
 }

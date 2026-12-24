@@ -119,12 +119,21 @@ data class HomeFeed(val sections: List<HomeSection>, val moods: List<Mood>)
 @Serializable
 data class Mood(val title: String, val params: String?)
 
+/** A song played or a page opened from the search, for "Terakhir dibuka". One of the two is set. */
+@Serializable
+data class SearchPick(val track: Track? = null, val ref: CollectionRef? = null) {
+    val id: String get() = track?.id ?: ref?.id.orEmpty()
+}
+
 data class SearchResults(
     val tracks: List<Track> = emptyList(),
     val videos: List<Track> = emptyList(),
     val albums: List<CollectionRef> = emptyList(),
     val playlists: List<CollectionRef> = emptyList(),
     val artists: List<CollectionRef> = emptyList(),
+    /** What fits the search best, when YouTube Music says so: a song, or a page to open. */
+    val topTrack: Track? = null,
+    val topRef: CollectionRef? = null,
 ) {
     val isEmpty get() = tracks.isEmpty() && videos.isEmpty() && albums.isEmpty() && playlists.isEmpty() && artists.isEmpty()
 }

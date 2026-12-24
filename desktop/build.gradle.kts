@@ -133,6 +133,7 @@ dependencies {
     }
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     // Settings > "Akun Nocturne" is clicked through in a test (no window needed).
     testImplementation(compose.desktop.uiTestJUnit4)
 }

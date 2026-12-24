@@ -186,7 +186,7 @@ class YouTubeMusicMetadataProvider : MetadataProvider {
         val parts = SEARCH_KINDS.map { kind -> async { runCatching { searchOne(query, kind) } } }.awaitAll()
         if (parts.all { it.isFailure }) throw parts.first().exceptionOrNull()!!
         parts.mapNotNull { it.getOrNull() }.fold(SearchResults()) { a, b ->
-            SearchResults(a.tracks + b.tracks, a.videos + b.videos, a.albums + b.albums, a.artists + b.artists, a.playlists + b.playlists)
+            SearchResults(a.tracks + b.tracks, a.videos + b.videos, a.albums + b.albums, playlists = a.playlists + b.playlists, artists = a.artists + b.artists)
         }
     }
 
